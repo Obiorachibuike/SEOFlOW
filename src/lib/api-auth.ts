@@ -1,5 +1,5 @@
 import { headers } from "next/headers";
-import { auth } from "@/auth";
+import { auth, type SessionData } from "@/auth";
 import { HttpError } from "@/lib/http";
 import { classifyAuthError, ERROR_CODES } from "@/lib/errors";
 
@@ -11,9 +11,9 @@ import { classifyAuthError, ERROR_CODES } from "@/lib/errors";
  * AppError carrying a reference ID.
  */
 export async function requireApiUser() {
-  let session: Awaited<ReturnType<typeof auth.api.getSession>> = null;
+  let session: SessionData | null = null;
   try {
-    session = await auth.api.getSession({ headers: await headers() });
+    session = await auth.getSession({ headers: await headers() });
   } catch (error) {
     throw classifyAuthError(error, "auth.session", ERROR_CODES.AUTH_SESSION_ERROR);
   }

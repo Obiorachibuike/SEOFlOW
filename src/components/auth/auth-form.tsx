@@ -86,32 +86,45 @@ export function AuthForm({ mode }: AuthFormProps) {
         ? `/invite?token=${encodeURIComponent(invitationToken)}`
         : "/dashboard";
 
+      if (isSignup) {
+        const result = await withTimeout(
+          authClient.signUp.email({
+            name,
+            email: normalizedEmail,
+            password,
+            callbackURL,
+          }),
+          AUTH_REQUEST_TIMEOUT_MS
+        );
+
+        if (result.error) {
+          setError(describeAuthError(result.error, unexpectedFallback));
+          return;
+        }
+
+        if (result.data && result.data.requiresEmailVerification === false) {
+          router.replace(callbackURL);
+          router.refresh();
+          return;
+        }
+
+        setMessage(
+          "Your account has been created successfully. Please check your inbox for an email verification link before signing in."
+        );
+        return;
+      }
+
       const result = await withTimeout(
-        isSignup
-          ? authClient.signUp.email({
-              name,
-              email: normalizedEmail,
-              password,
-              callbackURL,
-            })
-          : authClient.signIn.email({
-              email: normalizedEmail,
-              password,
-              callbackURL,
-            }),
+        authClient.signIn.email({
+          email: normalizedEmail,
+          password,
+          callbackURL,
+        }),
         AUTH_REQUEST_TIMEOUT_MS
       );
 
       if (result.error) {
         setError(describeAuthError(result.error, unexpectedFallback));
-        return;
-      }
-
-      if (isSignup) {
-        setMessage(
-          "Your account has been created successfully. Please check your inbox for an email verification link before signing in."
-        );
-
         return;
       }
 

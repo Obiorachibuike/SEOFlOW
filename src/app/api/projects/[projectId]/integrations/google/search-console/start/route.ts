@@ -14,7 +14,7 @@ export async function GET(_request: Request, context: { params: Promise<{ projec
     const clientId = process.env.GOOGLE_SEARCH_CONSOLE_CLIENT_ID;
     const redirectUri = process.env.GOOGLE_SEARCH_CONSOLE_REDIRECT_URI ?? `${process.env.NEXT_PUBLIC_APP_URL ?? "http://localhost:3000"}/api/google/search-console/callback`;
     if (!clientId || !process.env.GOOGLE_SEARCH_CONSOLE_CLIENT_SECRET) throw new HttpError(503, "Google Search Console OAuth is not configured for this deployment.", "GOOGLE_CONFIG_MISSING");
-    const secret = process.env.BETTER_AUTH_SECRET;
+    const secret = process.env.AUTH_SECRET?.trim() || process.env.SESSION_SECRET?.trim();
     if (!secret) throw new HttpError(503, "OAuth state signing is not configured.", "OAUTH_CONFIG_MISSING");
     const payload = Buffer.from(JSON.stringify({ projectId, userId: user.id, expiresAt: Date.now() + 10 * 60_000, nonce: randomBytes(24).toString("base64url") })).toString("base64url");
     const signature = createHmac("sha256", secret).update(payload).digest("base64url");

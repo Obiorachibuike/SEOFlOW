@@ -26,7 +26,7 @@ export async function GET(request: NextRequest) {
   if (!state || !storedState || !safeEqual(state, storedState)) return fail("state");
   const decoded = verifyState(state);
   if (!decoded) return fail("state");
-  const session = await auth.api.getSession({ headers: request.headers });
+  const session = await auth.getSession({ headers: request.headers });
   if (!session || session.user.id !== decoded.userId || decoded.expiresAt < Date.now()) return fail("session", decoded.projectId);
   try { await requireProject(decoded.projectId, session.user.id, ["owner", "admin", "seo_manager"]); }
   catch { return fail("access", decoded.projectId); }
@@ -63,7 +63,7 @@ export async function GET(request: NextRequest) {
 }
 
 function verifyState(state: string): OAuthState | null {
-  const secret = process.env.BETTER_AUTH_SECRET;
+  const secret = process.env.AUTH_SECRET?.trim() || process.env.SESSION_SECRET?.trim();
   const [payload, signature] = state.split(".");
   if (!secret || !payload || !signature) return null;
   const expected = createHmac("sha256", secret).update(payload).digest();

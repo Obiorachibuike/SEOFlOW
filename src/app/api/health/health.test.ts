@@ -15,8 +15,8 @@ vi.mock("@/db", () => ({
 }));
 
 vi.mock("@/auth", () => ({
-  auth: { api: { getSession: mockGetSession } },
-  resolveAppUrl: () => "https://seoflow-rose.vercel.app"
+  auth: { getSession: mockGetSession },
+  resolveAppUrl: () => "https://seoflow.example.com"
 }));
 
 import { GET as getPublicHealth } from "./route";
@@ -129,8 +129,8 @@ describe("GET /api/health/auth (restricted)", () => {
 
   it("reports configuration presence without values", async () => {
     process.env.HEALTH_DIAGNOSTICS_KEY = "correct-key";
-    process.env.BETTER_AUTH_SECRET = "x".repeat(48);
-    process.env.BETTER_AUTH_URL = "https://seoflow-rose.vercel.app";
+    process.env.AUTH_SECRET = "x".repeat(48);
+    process.env.NEXT_PUBLIC_APP_URL = "https://seoflow.example.com";
     const response = await getAuthHealth(authedRequest({ authorization: "Bearer correct-key" }));
     expect(response.status).toBe(200);
     const body = await response.json();
@@ -138,6 +138,6 @@ describe("GET /api/health/auth (restricted)", () => {
     expect(body.checks.secretStrong).toBe(true);
     expect(typeof body.checks.googleOAuthConfigured).toBe("boolean");
     expect(JSON.stringify(body)).not.toContain("x".repeat(48));
-    delete process.env.BETTER_AUTH_SECRET;
+    delete process.env.AUTH_SECRET;
   });
 });

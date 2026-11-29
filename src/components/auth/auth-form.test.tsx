@@ -2,7 +2,7 @@
 /**
  * Component tests for the AuthForm (sign in / sign up / Google).
  *
- * Better Auth's client is mocked at the module boundary; tests assert the
+ * The auth client is mocked at the module boundary; tests assert the
  * user-facing behaviour: loading states always terminate, duplicate
  * submissions are prevented, unexpected errors surface a reference ID and
  * never raw backend details.

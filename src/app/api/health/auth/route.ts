@@ -11,7 +11,7 @@ export const dynamic = "force-dynamic";
  * Detailed authentication diagnostics. Restricted to super administrators or
  * to callers presenting the HEALTH_DIAGNOSTICS_KEY bearer token.
  *
- * Reports configuration presence (booleans only) and Better Auth table
+ * Reports configuration presence (booleans only) and authentication table
  * availability. Never returns secret values.
  */
 export async function GET(request: Request) {
@@ -20,7 +20,7 @@ export async function GET(request: Request) {
     return NextResponse.json(DIAGNOSTICS_UNAUTHORIZED_BODY, { status: 404 });
   }
 
-  const secret = process.env.BETTER_AUTH_SECRET?.trim() ?? "";
+  const secret = process.env.AUTH_SECRET?.trim() || process.env.SESSION_SECRET?.trim() || "";
   const secretConfigured = secret.length > 0;
   const secretStrong = secret.length >= 32;
 
@@ -66,8 +66,7 @@ export async function GET(request: Request) {
           },
       environment: getEnvPresence([
         "DATABASE_URL",
-        "BETTER_AUTH_SECRET",
-        "BETTER_AUTH_URL",
+        "AUTH_SECRET",
         "NEXT_PUBLIC_APP_URL",
         "GOOGLE_CLIENT_ID",
         "GOOGLE_CLIENT_SECRET",

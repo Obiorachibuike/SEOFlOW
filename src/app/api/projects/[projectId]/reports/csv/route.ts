@@ -5,7 +5,6 @@ import { auditReports, crawlJobs, projects, seoIssues } from "@/db/schema";
 import { requireApiUser } from "@/lib/api-auth";
 import { requireProject } from "@/lib/authz";
 import { HttpError, jsonError } from "@/lib/http";
-import { archiveGeneratedReport } from "@/lib/reports/archive";
 import { csvCell } from "@/lib/csv";
 
 export async function GET(request: Request, context: { params: Promise<{ projectId: string }> }) {
@@ -33,7 +32,6 @@ export async function GET(request: Request, context: { params: Promise<{ project
     ];
     const csv = rows.map((row) => row.map(csvCell).join(",")).join("\r\n");
     const body = Buffer.from(`\uFEFF${csv}`, "utf8");
-    await archiveGeneratedReport({ organizationId: project.organizationId, projectId, crawlId: latest.crawl.id, createdBy: user.id, format: "csv", body });
     const name = safeFilename(project.name);
     return new NextResponse(new Uint8Array(body), { headers: {
       "Content-Type": "text/csv; charset=utf-8",

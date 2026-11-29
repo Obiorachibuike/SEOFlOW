@@ -56,7 +56,7 @@ describe("classifyDatabaseError", () => {
     expect(classifyDatabaseError(new Error('relation "session" does not exist')).code).toBe(ERROR_CODES.DATABASE_SCHEMA_ERROR);
   });
 
-  it("classifies Better Auth SchemaMismatchError as DATABASE_SCHEMA_ERROR", () => {
+  it("classifies SchemaMismatchError as DATABASE_SCHEMA_ERROR", () => {
     const mismatch = Object.assign(new Error("Schema mismatch"), { name: "SchemaMismatchError" });
     expect(classifyDatabaseError(mismatch).code).toBe(ERROR_CODES.DATABASE_SCHEMA_ERROR);
   });

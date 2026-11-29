@@ -23,7 +23,7 @@ export const crawlStatusEnum = pgEnum("crawl_status", ["queued", "running", "com
 export const issueSeverityEnum = pgEnum("issue_severity", ["critical", "high", "medium", "low", "info"]);
 export const subscriptionStatusEnum = pgEnum("subscription_status", ["trialing", "active", "past_due", "cancelled", "incomplete"]);
 
-// Better Auth tables. Keep their model fields aligned with the adapter schema.
+// Authentication tables: users, sessions, accounts and verification tokens.
 export const users = pgTable("user", {
   id: text("id").primaryKey(),
   name: text("name").notNull(),

@@ -5,7 +5,6 @@ import { auditReports, crawlJobs, projects, seoIssues } from "@/db/schema";
 import { requireApiUser } from "@/lib/api-auth";
 import { requireProject } from "@/lib/authz";
 import { HttpError, jsonError } from "@/lib/http";
-import { archiveGeneratedReport } from "@/lib/reports/archive";
 import { createAuditPdf } from "@/lib/reports/pdf";
 
 export const runtime = "nodejs";
@@ -28,7 +27,6 @@ export async function GET(request: Request, context: { params: Promise<{ project
     const issues = await db.select({ severity: seoIssues.severity, category: seoIssues.category, description: seoIssues.description, url: seoIssues.url, recommendation: seoIssues.recommendation })
       .from(seoIssues).where(eq(seoIssues.crawlId, latest.crawl.id)).orderBy(desc(seoIssues.detectedAt)).limit(500);
     const pdf = createAuditPdf({ project, crawl: latest.crawl, report: latest.report, issues });
-    await archiveGeneratedReport({ organizationId: project.organizationId, projectId, crawlId: latest.crawl.id, createdBy: user.id, format: "pdf", body: pdf });
     const filename = project.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 50) || "website";
     return new NextResponse(new Uint8Array(pdf), { headers: {
       "Content-Type": "application/pdf",

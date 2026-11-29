@@ -1,15 +1,15 @@
 import { headers } from "next/headers";
 import { and, eq } from "drizzle-orm";
-import { auth } from "@/auth";
+import { auth, type SessionData } from "@/auth";
 import { db } from "@/db";
 import { organizationMembers, projects, users } from "@/db/schema";
 import { HttpError } from "@/lib/http";
 
-export type Session = NonNullable<Awaited<ReturnType<typeof auth.api.getSession>>>;
+export type Session = SessionData;
 export type OrganizationRole = "owner" | "admin" | "seo_manager" | "editor" | "viewer";
 
 export async function getSession() {
-  return auth.api.getSession({ headers: await headers() });
+  return auth.getSession({ headers: await headers() });
 }
 
 export async function requireSession() {
