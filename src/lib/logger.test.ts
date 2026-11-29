@@ -113,6 +113,24 @@ describe("errorDiagnostics", () => {
     expect(String(diagnostics.errorMessage)).not.toContain("u:p@");
   });
 
+  it("includes a redacted stack trace for server-side investigation", () => {
+    const error = new Error("connect failed postgres://u:p@h/db");
+    const diagnostics = errorDiagnostics(error);
+    expect(String(diagnostics.errorStack)).toMatch(/Error: connect failed/);
+    expect(String(diagnostics.errorStack)).not.toContain("u:p@");
+  });
+
+  it("omits the stack trace when LOG_STACK_TRACES=false", () => {
+    const previous = process.env.LOG_STACK_TRACES;
+    process.env.LOG_STACK_TRACES = "false";
+    try {
+      expect(errorDiagnostics(new Error("boom")).errorStack).toBeUndefined();
+    } finally {
+      if (previous === undefined) delete process.env.LOG_STACK_TRACES;
+      else process.env.LOG_STACK_TRACES = previous;
+    }
+  });
+
   it("handles non-Error throwables", () => {
     const diagnostics = errorDiagnostics("string failure");
     expect(diagnostics.errorName).toBe("UnknownError");

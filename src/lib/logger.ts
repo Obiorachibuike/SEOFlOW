@@ -152,15 +152,32 @@ export function createLogger(bindings: LogFields = {}): Logger {
 
 export const logger: Logger = createLogger();
 
-/** Extract safe, structured diagnostics from an unknown thrown value. */
+const MAX_STACK = 4_000;
+
+/**
+ * Stack traces are written only to protected server logs and are never part of
+ * an HTTP response. Disable with LOG_STACK_TRACES=false (e.g. where the log
+ * sink is shared with third parties).
+ */
+function stackTracesEnabled(): boolean {
+  return (process.env.LOG_STACK_TRACES ?? "true").trim().toLowerCase() !== "false";
+}
+
+/**
+ * Extract safe, structured diagnostics from an unknown thrown value: name,
+ * redacted message, driver code/SQLSTATE, and (server-side only) a redacted
+ * stack trace with the request-correlation fields already attached by callers.
+ */
 export function errorDiagnostics(error: unknown): LogFields {
   if (error instanceof Error) {
     const pgCode = (error as { code?: unknown }).code;
     const pgSeverity = (error as { severity?: unknown }).severity;
     const pgRoutine = (error as { routine?: unknown }).routine;
+    const stack = stackTracesEnabled() && typeof error.stack === "string" ? redactString(error.stack) : undefined;
     return {
       errorName: error.name,
       errorMessage: redactString(error.message).slice(0, MAX_STRING),
+      ...(stack ? { errorStack: stack.slice(0, MAX_STACK) } : {}),
       ...(typeof pgCode === "string" ? { pgCode } : {}),
       ...(typeof pgSeverity === "string" ? { pgSeverity } : {}),
       ...(typeof pgRoutine === "string" ? { pgRoutine } : {})

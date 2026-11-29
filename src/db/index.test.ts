@@ -250,7 +250,9 @@ describe("checkAuthSchema", () => {
           { table: "user", column: "created_at" }
         ])
       );
-      expect(result.code).toBe("DATABASE_SCHEMA_ERROR");
+      expect(result.code).toBe("DATABASE_TABLE_MISSING");
+      expect(result.migrationRequired).toBe(true);
+      expect(result.action).toMatch(/db:migrate/);
       expect(result.referenceId).toMatch(/^[0-9a-f-]{36}$/);
     }
   });

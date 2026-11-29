@@ -46,7 +46,10 @@ export async function GET(request: Request) {
               missingTables: schema.missingTables,
               missingColumns: schema.missingColumns.map((column) => `${column.table}.${column.column}`),
               code: schema.code,
-              referenceId: schema.referenceId
+              referenceId: schema.referenceId,
+              migrationRequired: schema.migrationRequired,
+              appliedMigrations: schema.appliedMigrations?.length ?? null,
+              action: schema.action
             }
         : { ok: false, reason: "database unreachable" },
       pool: poolStats

@@ -7,7 +7,14 @@ import * as schema from "@/db/schema";
 import { accounts, sessions, users, verifications } from "@/db/schema";
 import { sendAccountEmail } from "@/lib/email";
 import { logger, errorDiagnostics } from "@/lib/logger";
-import { AppError, ERROR_CODES, PUBLIC_MESSAGES, isAppError } from "@/lib/errors";
+import {
+  AppError,
+  ERROR_CODES,
+  PUBLIC_MESSAGES,
+  classifyAuthError,
+  isAppError,
+  type ErrorCode
+} from "@/lib/errors";
 import { AuthError } from "./errors";
 import { hashPassword, verifyDummyPassword, verifyPassword } from "./password";
 import {
@@ -129,6 +136,85 @@ function toAuthSession(row: typeof sessions.$inferSelect): AuthSession {
   };
 }
 
+/**
+ * Operation boundary: run one authentication step and, if it fails, surface an
+ * error whose code names the step that failed while preserving the specific
+ * classification (missing table, database down, missing secret, …) and the
+ * reference ID assigned when the failure was first observed.
+ *
+ * `errorCode` overrides only when the subclass is an unrelated generic
+ * fallback; evidence-backed codes always win.
+ */
+async function runAuthOperation<T>(
+  operation: string,
+  errorCode: ErrorCode,
+  run: () => Promise<T>,
+  options: { stage?: string } = {}
+): Promise<T> {
+  try {
+    return await run();
+  } catch (error) {
+    if (error instanceof AuthError) throw error;
+    const classified = classifyAuthError(error, operation, errorCode);
+    if (!options.stage) throw classified;
+    throw new AppError(classified.code, classified.message, {
+      operation,
+      cause: error,
+      referenceId: classified.referenceId,
+      category: classified.category,
+      statusCode: classified.statusCode,
+      retryable: classified.retryable,
+      severity: classified.severity,
+      action: classified.action,
+      details: { ...classified.details, stage: options.stage }
+    });
+  }
+}
+
+/** Hash a password, reporting hashing failures as AUTH_PASSWORD_HASH_ERROR. */
+async function hashPasswordSafely(password: string, operation: string): Promise<string> {
+  try {
+    return await hashPassword(password);
+  } catch (error) {
+    throw new AppError(ERROR_CODES.AUTH_PASSWORD_HASH_ERROR, PUBLIC_MESSAGES.AUTH_PASSWORD_HASH_ERROR, {
+      operation,
+      cause: error,
+      retryable: true,
+      details: { stage: "password_hashing" }
+    });
+  }
+}
+
+/**
+ * Verify a password against its stored hash. A mismatch is a *credential*
+ * outcome (returns false); only a genuine failure of the hashing routine
+ * (e.g. the scrypt call erroring) is reported as AUTH_PASSWORD_VERIFY_ERROR.
+ */
+async function verifyPasswordSafely(password: string, storedHash: string, operation: string): Promise<boolean> {
+  try {
+    return await verifyPassword(password, storedHash);
+  } catch (error) {
+    throw new AppError(ERROR_CODES.AUTH_PASSWORD_VERIFY_ERROR, PUBLIC_MESSAGES.AUTH_PASSWORD_VERIFY_ERROR, {
+      operation,
+      cause: error,
+      retryable: true,
+      details: { stage: "password_verification" }
+    });
+  }
+}
+
+/** Burn equivalent time for unknown accounts; a failure here must not block the generic 401. */
+async function verifyDummyPasswordSafely(password: string, operation: string): Promise<void> {
+  try {
+    await verifyDummyPassword(password);
+  } catch (error) {
+    logger.error("AUTH_DUMMY_PASSWORD_VERIFY_FAILED", {
+      operation,
+      ...errorDiagnostics(error)
+    });
+  }
+}
+
 async function sendAccountEmailSafely(
   input: { to: string; subject: string; url: string; action: "verify" | "reset" | "invite" },
   operation: string
@@ -165,19 +251,33 @@ export function createSeoFlowAuth(database: SeoFlowDatabase) {
     const now = new Date();
     const expiresAt = new Date(now.getTime() + SESSION_TTL_MS);
 
-    const [created] = await database
-      .insert(sessions)
-      .values({
-        id: randomUUID(),
-        token: tokenHash,
-        userId,
-        expiresAt,
-        ipAddress: meta?.ipAddress ?? null,
-        userAgent: meta?.userAgent ?? null,
-        createdAt: now,
-        updatedAt: now
-      })
-      .returning();
+    const inserted = await runAuthOperation(
+      "auth.session.create",
+      ERROR_CODES.AUTH_SESSION_CREATE_ERROR,
+      () =>
+        database
+          .insert(sessions)
+          .values({
+            id: randomUUID(),
+            token: tokenHash,
+            userId,
+            expiresAt,
+            ipAddress: meta?.ipAddress ?? null,
+            userAgent: meta?.userAgent ?? null,
+            createdAt: now,
+            updatedAt: now
+          })
+          .returning(),
+      { stage: "session_insert" }
+    );
+    const [created] = inserted;
+
+    if (!created) {
+      throw new AppError(ERROR_CODES.AUTH_SESSION_CREATE_ERROR, PUBLIC_MESSAGES.AUTH_SESSION_CREATE_ERROR, {
+        operation: "auth.session.create",
+        details: { stage: "session_insert", reason: "no row returned" }
+      });
+    }
 
     return { session: toAuthSession(created), sessionToken: rawToken };
   }
@@ -189,15 +289,17 @@ export function createSeoFlowAuth(database: SeoFlowDatabase) {
     const now = new Date();
     const expiresAt = new Date(now.getTime() + ttlMs);
 
-    await database.transaction(async (tx) => {
-      await tx.delete(verifications).where(eq(verifications.identifier, identifier));
-      await tx.insert(verifications).values({
-        id: randomUUID(),
-        identifier,
-        value: tokenHash,
-        expiresAt,
-        createdAt: now,
-        updatedAt: now
+    await runAuthOperation(`auth.verification-token.${prefix}`, ERROR_CODES.AUTH_VERIFICATION_ERROR, async () => {
+      await database.transaction(async (tx) => {
+        await tx.delete(verifications).where(eq(verifications.identifier, identifier));
+        await tx.insert(verifications).values({
+          id: randomUUID(),
+          identifier,
+          value: tokenHash,
+          expiresAt,
+          createdAt: now,
+          updatedAt: now
+        });
       });
     });
 
@@ -214,12 +316,18 @@ export function createSeoFlowAuth(database: SeoFlowDatabase) {
       if (!rawToken) return null;
 
       const tokenHash = hashToken(rawToken);
-      const [row] = await database
-        .select({ session: sessions, user: users })
-        .from(sessions)
-        .innerJoin(users, eq(users.id, sessions.userId))
-        .where(eq(sessions.token, tokenHash))
-        .limit(1);
+      const [row] = await runAuthOperation(
+        "auth.session.lookup",
+        ERROR_CODES.AUTH_SESSION_LOOKUP_ERROR,
+        () =>
+          database
+            .select({ session: sessions, user: users })
+            .from(sessions)
+            .innerJoin(users, eq(users.id, sessions.userId))
+            .where(eq(sessions.token, tokenHash))
+            .limit(1),
+        { stage: "session_select" }
+      );
 
       if (!row) return null;
 
@@ -270,47 +378,54 @@ export function createSeoFlowAuth(database: SeoFlowDatabase) {
       const password = parsed.data.password;
       const requireVerification = isEmailVerificationRequired();
 
-      const [existing] = await database
-        .select({ id: users.id })
-        .from(users)
-        .where(eq(users.email, email))
-        .limit(1);
+      const [existing] = await runAuthOperation(
+        "auth.signup.lookup",
+        ERROR_CODES.AUTH_SIGNUP_FAILED,
+        () => database.select({ id: users.id }).from(users).where(eq(users.email, email)).limit(1),
+        { stage: "user_lookup" }
+      );
 
       if (existing) {
         // Equalize timing and avoid leaking whether an email is already registered.
-        await verifyDummyPassword(password);
+        await verifyDummyPasswordSafely(password, "auth.signup.duplicate");
         return { user: null, requiresEmailVerification: requireVerification, sessionToken: null };
       }
 
-      const passwordHash = await hashPassword(password);
+      const passwordHash = await hashPasswordSafely(password, "auth.signup.password-hash");
       const userId = randomUUID();
       const now = new Date();
 
-      const createdUser = await database.transaction(async (tx) => {
-        const [insertedUser] = await tx
-          .insert(users)
-          .values({
-            id: userId,
-            name,
-            email,
-            emailVerified: !requireVerification,
-            createdAt: now,
-            updatedAt: now
-          })
-          .returning();
+      const createdUser = await runAuthOperation(
+        "auth.signup.create-user",
+        ERROR_CODES.AUTH_SIGNUP_FAILED,
+        () =>
+          database.transaction(async (tx) => {
+            const [insertedUser] = await tx
+              .insert(users)
+              .values({
+                id: userId,
+                name,
+                email,
+                emailVerified: !requireVerification,
+                createdAt: now,
+                updatedAt: now
+              })
+              .returning();
 
-        await tx.insert(accounts).values({
-          id: randomUUID(),
-          accountId: userId,
-          providerId: "credential",
-          userId,
-          password: passwordHash,
-          createdAt: now,
-          updatedAt: now
-        });
+            await tx.insert(accounts).values({
+              id: randomUUID(),
+              accountId: userId,
+              providerId: "credential",
+              userId,
+              password: passwordHash,
+              createdAt: now,
+              updatedAt: now
+            });
 
-        return insertedUser;
-      });
+            return insertedUser;
+          }),
+        { stage: "user_and_credential_insert" }
+      );
 
       if (requireVerification) {
         const rawToken = await issueVerificationToken(userId, "verify", EMAIL_VERIFY_TTL_MS);
@@ -370,11 +485,12 @@ export function createSeoFlowAuth(database: SeoFlowDatabase) {
       }
 
       const tokenHash = hashToken(token);
-      const [record] = await database
-        .select()
-        .from(verifications)
-        .where(eq(verifications.value, tokenHash))
-        .limit(1);
+      const [record] = await runAuthOperation(
+        "auth.verify-email.lookup",
+        ERROR_CODES.AUTH_VERIFICATION_ERROR,
+        () => database.select().from(verifications).where(eq(verifications.value, tokenHash)).limit(1),
+        { stage: "verification_token_lookup" }
+      );
 
       if (!record || !record.identifier.startsWith("verify:") || record.expiresAt <= new Date()) {
         if (record) {
@@ -386,16 +502,22 @@ export function createSeoFlowAuth(database: SeoFlowDatabase) {
       const userId = record.identifier.slice("verify:".length);
       const now = new Date();
 
-      const updatedUser = await database.transaction(async (tx) => {
-        const [user] = await tx
-          .update(users)
-          .set({ emailVerified: true, updatedAt: now })
-          .where(eq(users.id, userId))
-          .returning();
+      const updatedUser = await runAuthOperation(
+        "auth.verify-email.confirm",
+        ERROR_CODES.AUTH_VERIFICATION_ERROR,
+        () =>
+          database.transaction(async (tx) => {
+            const [user] = await tx
+              .update(users)
+              .set({ emailVerified: true, updatedAt: now })
+              .where(eq(users.id, userId))
+              .returning();
 
-        await tx.delete(verifications).where(eq(verifications.identifier, record.identifier));
-        return user;
-      });
+            await tx.delete(verifications).where(eq(verifications.identifier, record.identifier));
+            return user;
+          }),
+        { stage: "user_verify_update" }
+      );
 
       if (!updatedUser) {
         throw new AuthError(400, "INVALID_OR_EXPIRED_TOKEN", "This verification link is invalid or has expired.");
@@ -416,7 +538,12 @@ export function createSeoFlowAuth(database: SeoFlowDatabase) {
       }
 
       const email = parsed.data.email.toLowerCase();
-      const [user] = await database.select().from(users).where(eq(users.email, email)).limit(1);
+      const [user] = await runAuthOperation(
+        "auth.resend-verification.lookup",
+        ERROR_CODES.AUTH_VERIFICATION_ERROR,
+        () => database.select().from(users).where(eq(users.email, email)).limit(1),
+        { stage: "user_lookup" }
+      );
       if (!user || user.emailVerified) {
         return { status: true };
       }
@@ -448,20 +575,34 @@ export function createSeoFlowAuth(database: SeoFlowDatabase) {
       const email = parsed.data.email.toLowerCase();
       const password = parsed.data.password;
 
-      const [row] = await database
-        .select({ user: users, account: accounts })
-        .from(users)
-        .leftJoin(accounts, and(eq(accounts.userId, users.id), eq(accounts.providerId, "credential")))
-        .where(eq(users.email, email))
-        .limit(1);
+      const [row] = await runAuthOperation(
+        "auth.signin.lookup",
+        ERROR_CODES.AUTH_LOGIN_FAILED,
+        () =>
+          database
+            .select({ user: users, account: accounts })
+            .from(users)
+            .leftJoin(accounts, and(eq(accounts.userId, users.id), eq(accounts.providerId, "credential")))
+            .where(eq(users.email, email))
+            .limit(1),
+        { stage: "user_and_credential_lookup" }
+      );
 
       if (!row || !row.account?.password) {
-        await verifyDummyPassword(password);
-        throw new AuthError(401, "INVALID_EMAIL_OR_PASSWORD", "Invalid email or password.");
+        // No such user (or no password credential). Burn comparable time so the
+        // response cannot be used to enumerate accounts.
+        await verifyDummyPasswordSafely(password, "auth.signin.unknown-user");
+        throw new AuthError(
+          401,
+          "INVALID_EMAIL_OR_PASSWORD",
+          "Invalid email or password.",
+          { category: "authentication" }
+        );
       }
 
-      const valid = await verifyPassword(password, row.account.password);
+      const valid = await verifyPasswordSafely(password, row.account.password, "auth.signin.password-verify");
       if (!valid) {
+        // A wrong password is a credential outcome — never a "hashing system" failure.
         throw new AuthError(401, "INVALID_EMAIL_OR_PASSWORD", "Invalid email or password.");
       }
 
@@ -489,7 +630,12 @@ export function createSeoFlowAuth(database: SeoFlowDatabase) {
       const rawToken = parseCookie(input.headers.get("cookie"), SESSION_COOKIE_NAME);
       if (rawToken) {
         const tokenHash = hashToken(rawToken);
-        await database.delete(sessions).where(eq(sessions.token, tokenHash));
+        await runAuthOperation(
+          "auth.signout",
+          ERROR_CODES.AUTH_SESSION_ERROR,
+          () => database.delete(sessions).where(eq(sessions.token, tokenHash)),
+          { stage: "session_delete" }
+        );
       }
       return { status: true };
     },
@@ -501,7 +647,12 @@ export function createSeoFlowAuth(database: SeoFlowDatabase) {
       }
 
       const email = parsed.data.email.toLowerCase();
-      const [user] = await database.select().from(users).where(eq(users.email, email)).limit(1);
+      const [user] = await runAuthOperation(
+        "auth.reset-password.request-lookup",
+        ERROR_CODES.AUTH_PASSWORD_RESET_ERROR,
+        () => database.select().from(users).where(eq(users.email, email)).limit(1),
+        { stage: "user_lookup" }
+      );
       if (!user) {
         // Enumeration-safe no-op.
         return { status: true };
@@ -528,11 +679,12 @@ export function createSeoFlowAuth(database: SeoFlowDatabase) {
       }
 
       const tokenHash = hashToken(parsed.data.token);
-      const [record] = await database
-        .select()
-        .from(verifications)
-        .where(eq(verifications.value, tokenHash))
-        .limit(1);
+      const [record] = await runAuthOperation(
+        "auth.reset-password.lookup",
+        ERROR_CODES.AUTH_PASSWORD_RESET_ERROR,
+        () => database.select().from(verifications).where(eq(verifications.value, tokenHash)).limit(1),
+        { stage: "reset_token_lookup" }
+      );
 
       if (!record || !record.identifier.startsWith("reset:") || record.expiresAt <= new Date()) {
         if (record) {
@@ -542,10 +694,10 @@ export function createSeoFlowAuth(database: SeoFlowDatabase) {
       }
 
       const userId = record.identifier.slice("reset:".length);
-      const passwordHash = await hashPassword(parsed.data.newPassword);
+      const passwordHash = await hashPasswordSafely(parsed.data.newPassword, "auth.reset-password.password-hash");
       const now = new Date();
 
-      await database.transaction(async (tx) => {
+      await runAuthOperation("auth.reset-password.apply", ERROR_CODES.AUTH_PASSWORD_RESET_ERROR, () => database.transaction(async (tx) => {
         const [existingCredential] = await tx
           .select({ id: accounts.id })
           .from(accounts)
@@ -573,7 +725,7 @@ export function createSeoFlowAuth(database: SeoFlowDatabase) {
         await tx.delete(verifications).where(eq(verifications.identifier, record.identifier));
         // Revoke existing sessions after a password change.
         await tx.delete(sessions).where(eq(sessions.userId, userId));
-      });
+      }), { stage: "credential_update" });
 
       return { status: true };
     },
@@ -590,7 +742,7 @@ export function createSeoFlowAuth(database: SeoFlowDatabase) {
       const displayName = input.name.trim() || email.split("@")[0] || "SEOFlow User";
       const now = new Date();
 
-      const resolvedUser = await database.transaction(async (tx) => {
+      const resolvedUser = await runAuthOperation("auth.oauth.google.user", ERROR_CODES.GOOGLE_OAUTH_ERROR, () => database.transaction(async (tx) => {
         const [linkedAccount] = await tx
           .select({ user: users })
           .from(accounts)
@@ -660,7 +812,7 @@ export function createSeoFlowAuth(database: SeoFlowDatabase) {
         });
 
         return insertedUser;
-      });
+      }), { stage: "google_user_upsert" });
 
       const { session, sessionToken } = await createSessionForUser(resolvedUser.id, {
         ipAddress: input.ipAddress,

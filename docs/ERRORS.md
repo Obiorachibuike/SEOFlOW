@@ -1,87 +1,191 @@
-# Error codes and reference-ID troubleshooting
+# Error codes, diagnostics and reference IDs
 
-## Why reference IDs exist
+SEOFlow classifies every authentication failure instead of returning a generic
+"unexpected error". Each failure is classified once, at the boundary where it
+occurs, and then preserved through logging and the HTTP response.
 
-Every unexpected failure inside SEOFlow is assigned a **reference ID** (a UUID). The same ID appears:
+## How an error travels
 
-1. In the client-facing error payload (`referenceId`), which the UI shows to the user;
-2. In the structured JSON log line(s) for that failure (`referenceId` field). One ID always maps to one failure;
-3. In no response that could leak internals — stack traces, SQL, connection strings and credentials are never sent to the browser.
+```
+PostgreSQL / pg / Drizzle
+        │  SQLSTATE / driver code read from the error AND its cause chain
+        ▼
+src/lib/errors.ts          classifyAuthError() → specific code + metadata
+        │  (never re-wraps a known error into a generic one)
+        ▼
+src/auth/index.ts          operation boundaries: auth.signin.lookup,
+        │                  auth.session.create, auth.signup.password-hash, …
+        ▼
+src/auth/http.ts           one reference ID, one structured log line,
+        │                  structured JSON response + x-reference-id header
+        ▼
+src/lib/client-errors.ts   sanitises the message, adds title/action
+        │
+        ▼
+components/auth/auth-error-banner.tsx   renders title, message, action,
+                                        error code and reference ID
+```
 
-Reference IDs are generated once at the point of failure and preserved when an error is rethrown or re-wrapped, so one ID always maps to one failure.
+## Response shape
 
-If a user reports `Reference ID: 108e9014-5cf3-4202-9b5b-9e31d0a9d620`, search the server logs for that string to find the full (sanitized) diagnostic record: code, category, operation, SQLSTATE (when available), latency and retryability.
-
-## Public error payload shapes
-
-**Authentication route** (`POST /api/auth/*`) unexpected failure:
+Every authentication route returns the same envelope, including expected 4xx
+outcomes:
 
 ```json
 {
-  "code": "AUTH_DATABASE_ERROR",
-  "referenceId": "108e9014-5cf3-4202-9b5b-9e31d0a9d620",
-  "message": "We couldn't connect to your account database. Please try again shortly.",
-  "retryable": true
+  "success": false,
+  "error": {
+    "code": "DATABASE_TABLE_MISSING",
+    "message": "A required database table is missing. The database migrations may not have been applied.",
+    "category": "database",
+    "referenceId": "108e9014-5cf3-4202-9b5b-9e31d0a9d620",
+    "retryable": false,
+    "action": "Contact the application administrator to verify that database migrations have been applied.",
+    "severity": "critical",
+    "status": 500,
+    "operation": "auth.signup.lookup"
+  },
+  "code": "DATABASE_TABLE_MISSING",
+  "message": "…",
+  "referenceId": "108e9014-…",
+  "retryable": false
 }
 ```
 
-**Health endpoint** (`GET /api/health`) failure:
+The top-level `code`, `message`, `referenceId` and `retryable` fields mirror the
+nested values so older clients keep working. Unexpected failures also return an
+`x-reference-id` response header.
 
-```json
-{
-  "status": "error",
-  "code": "DATABASE_CONNECTION_ERROR",
-  "referenceId": "…",
-  "message": "We couldn't connect to your account database. Please try again shortly."
-}
-```
-
-Expected client authentication errors (wrong password, unverified email, validation failure, invalid/expired token) return standard 4xx responses (`INVALID_EMAIL_OR_PASSWORD`, `EMAIL_NOT_VERIFIED`, `INVALID_OR_EXPIRED_TOKEN`, `VALIDATION_ERROR`) without a reference ID.
+Expected client outcomes (wrong password, unverified email, validation failure,
+invalid/expired token, cross-site rejection) intentionally carry **no**
+reference ID: there is no incident to investigate.
 
 ## Error code reference
 
 | Code | Category | HTTP | Retryable | Meaning / first action |
 | --- | --- | --- | --- | --- |
-| `DATABASE_CONFIGURATION_ERROR` | configuration | 500 | no | `DATABASE_URL` missing/invalid, or database does not exist. Check deployment env, not the code. |
-| `DATABASE_CONNECTION_ERROR` | connection | 503 | yes | Database unreachable/refused (SQLSTATE 08xxx/57P0x, ECONNREFUSED/ENOTFOUND). Check host, network ACLs/allowlist, TLS mode. |
-| `DATABASE_CONNECTION_TIMEOUT` | timeout | 503 | yes | Connect/query timed out. Check provider status, pool sizing, slow queries. |
-| `DATABASE_POOL_EXHAUSTED` | pool | 503 | yes | Pool saturated (SQLSTATE 53300/53400). Check `PG_POOL_MAX` and provider connection limits. |
-| `DATABASE_QUERY_ERROR` | query | 500 | no | Statement failed for a non-classified reason. Read the log's `pgSqlState`. |
-| `DATABASE_PERMISSION_ERROR` | permission | 500 | no | Role lacks privileges / bad credentials (28000, 28P01, 42501). Check DB role grants. |
-| `DATABASE_SCHEMA_ERROR` | schema | 500 | no | Required tables/columns missing or mismatched (42P01, 42703, 3F000). **Run `npm run db:migrate`.** |
-| `DATABASE_MIGRATION_ERROR` | schema | 500 | no | Migration run failed or was inconsistent. See release procedure in DEPLOYMENT. |
-| `AUTH_CONFIGURATION_ERROR` | configuration | 500 | no | Auth service misconfigured (e.g. `AUTH_SECRET`, `NEXT_PUBLIC_APP_URL`). |
-| `AUTH_DATABASE_ERROR` | authentication | 500 | yes | The authentication path hit a database failure. Distinguish via the log's `cause` chain. |
-| `AUTH_SIGNUP_FAILED` | authentication | 500 | yes | Signup failed unexpectedly. |
-| `AUTH_LOGIN_FAILED` | authentication | 500 | yes | Sign-in failed unexpectedly. |
-| `AUTH_SESSION_ERROR` | authentication | 500 | yes | Session create/retrieve/validate failed. |
-| `AUTH_VERIFICATION_ERROR` | authentication | 500 | yes | Email verification flow failed. |
-| `AUTH_PASSWORD_RESET_ERROR` | authentication | 500 | yes | Password reset flow failed. |
-| `AUTH_OAUTH_ERROR` | authentication | 500 | yes | Google OAuth or its callback failed. Check client id/secret and redirect URI. |
-| `AUTH_INVALID_CREDENTIALS` | authentication | 401 | no | Email/password did not match (expected failure, no stack trace). |
-| `AUTH_EMAIL_NOT_VERIFIED` | authentication | 403 | no | Email/password sign-in attempted before verification. |
-| `AUTH_RATE_LIMITED` | authentication | 429 | yes | Too many attempts. |
-| `EMAIL_DELIVERY_ERROR` | authentication | 500 | yes | Verification/reset email could not be sent. Check the SMTP configuration (`SMTP_HOST`, `SMTP_USER`, `SMTP_PASSWORD`). |
-| `INTERNAL_ERROR` | internal | 500 | no | Unclassified. Read the full log line for the reference ID. |
+| `DATABASE_CONFIGURATION_ERROR` | database | 500 | no | `DATABASE_URL` missing/invalid, or the database does not exist (3D000). Fix the deployment env. |
+| `DATABASE_CONNECTION_ERROR` | database | 503 | yes | Database unreachable (08xxx/57P0x, ECONNREFUSED, ENOTFOUND). Check host, allowlist, TLS. |
+| `DATABASE_TIMEOUT_ERROR` | database | 503 | yes | Connect/statement timeout (ETIMEDOUT, 57014). Check provider status and slow queries. |
+| `DATABASE_POOL_EXHAUSTED` | database | 503 | yes | Too many connections (53300/53400). Review pool sizing and provider limits. |
+| `DATABASE_AUTHENTICATION_ERROR` | database | 500 | no | Bad DB credentials (28P01, 28000, "password authentication failed"). Fix the DB role/password. |
+| `DATABASE_PERMISSION_ERROR` | database | 500 | no | Role lacks privileges (42501). Grant the missing privileges. |
+| `DATABASE_TABLE_MISSING` | database | 500 | no | **Migrations not applied** (42P01). Run `npm run db:migrate`. |
+| `DATABASE_COLUMN_MISSING` | database | 500 | no | Schema older than the release (42703). Run `npm run db:migrate`. |
+| `DATABASE_SCHEMA_ERROR` | database | 500 | no | Schema mismatch (3F000, 42883, schema-drift detector). Review migration history. |
+| `DATABASE_CONSTRAINT_ERROR` | database | 409 | no | Constraint violation (23502/23503/23505/23514). Usually a duplicate or stale form. |
+| `DATABASE_QUERY_ERROR` | database | 500 | no | Any other SQLSTATE. Read `details.pgCode` in the log. |
+| `DATABASE_MIGRATION_ERROR` | database | 500 | no | A migration run failed. See the deployment runbook. |
+| `ORM_QUERY_ERROR` | orm | 500 | no | Drizzle raised without an attached SQLSTATE. Check the ORM layer. |
+| `ORM_CONFIGURATION_ERROR` | orm | 500 | no | ORM/driver initialisation is invalid. Review the deployment config. |
+| `AUTH_SECRET_MISSING` | configuration | 500 | no | `AUTH_SECRET`/`SESSION_SECRET` unset in production. Set it. |
+| `AUTH_SECRET_INVALID` | configuration | 500 | no | Secret shorter than 32 characters in production. Replace it. |
+| `AUTH_ENVIRONMENT_MISSING` | configuration | 500 | no | Another required variable is absent. Complete the env. |
+| `AUTH_CONFIGURATION_ERROR` | configuration | 500 | no | Malformed configuration, e.g. `NEXT_PUBLIC_APP_URL` is not an absolute URL. |
+| `AUTH_INVALID_CREDENTIALS` / `INVALID_EMAIL_OR_PASSWORD` | authentication | 401 | — | Email/password mismatch. Deliberately generic to prevent account enumeration. |
+| `AUTH_EMAIL_NOT_VERIFIED` / `EMAIL_NOT_VERIFIED` | authentication | 403 | — | Verify the email address first. |
+| `AUTH_PASSWORD_HASH_ERROR` | authentication | 500 | yes | scrypt failed while hashing (signup/reset). Not a user error. |
+| `AUTH_PASSWORD_VERIFY_ERROR` | authentication | 500 | yes | scrypt failed while verifying — distinct from "wrong password". |
+| `AUTH_SESSION_CREATE_ERROR` | authentication | 503 | yes | Credentials were valid but the session row could not be inserted. |
+| `AUTH_SESSION_LOOKUP_ERROR` | authentication | 500 | yes | Session read failed. |
+| `AUTH_SESSION_INVALID` | authentication | 401 | — | Session expired or unknown. |
+| `AUTH_VALIDATION_ERROR` / `VALIDATION_ERROR` | validation | 400 | — | Body failed validation; `error.issues` lists the fields. |
+| `INVALID_OR_EXPIRED_TOKEN` | authentication | 400 | — | Verification/reset link is stale, used or forged. |
+| `AUTH_RATE_LIMITED` / `RATE_LIMITED` | rate_limit | 429 | yes | Too many attempts; honour `Retry-After`. |
+| `EMAIL_DELIVERY_ERROR` | email | 500 | yes | SMTP send failed or SMTP is unconfigured in production. |
+| `GOOGLE_OAUTH_CONFIGURATION_ERROR` / `OAUTH_NOT_CONFIGURED` | oauth | 503 | no | Google client id/secret missing or redirect URI wrong. |
+| `GOOGLE_OAUTH_ERROR` / `AUTH_OAUTH_ERROR` | oauth | 502 | yes | Token exchange or userinfo failed. |
+| `AUTH_VERIFICATION_ERROR` | authentication | 500 | yes | Verification token issue/consume failed. |
+| `AUTH_PASSWORD_RESET_ERROR` | authentication | 500 | yes | Reset token issue/apply failed. |
+| `AUTH_INTERNAL_ERROR` | internal | 500 | no | Unclassified failure inside an auth route. Read the log. |
+| `INTERNAL_ERROR` | internal | 500 | no | Unclassified failure in a non-auth route. |
 
-## Troubleshooting with a reference ID
+Deprecated but still emitted for older callers: `DATABASE_CONNECTION_TIMEOUT`
+(superseded by `DATABASE_TIMEOUT_ERROR`), `AUTH_DATABASE_ERROR`,
+`AUTH_SIGNUP_FAILED`, `AUTH_LOGIN_FAILED`, `AUTH_SESSION_ERROR`.
 
-1. **Locate the log line.** Search runtime logs for the reference ID and filter by `AUTH_` or `DATABASE_` events; locally, `npm run dev` prints one JSON object per line.
-2. **Read the classification, not the stack.** Each line carries `code`, `category`, `operation`, `pgSqlState` (when the failure came from PostgreSQL), `retryable` and `latencyMs`.
-3. **Map the code.** Use the table above. `DATABASE_SCHEMA_ERROR` → apply migrations. `DATABASE_CONNECTION_*` → network/TLS/provider. `DATABASE_POOL_EXHAUSTED` → sizing. `AUTH_CONFIGURATION_ERROR` → env. `EMAIL_DELIVERY_ERROR` → SMTP configuration.
-4. **Verify with health endpoints.** `GET /api/health` (public, minimal) confirms liveness and database reachability. `GET /api/health/database` and `GET /api/health/auth` (see below) report exactly which dependency fails, authorized with either `Authorization: Bearer <HEALTH_DIAGNOSTICS_KEY>` or a super-admin session. Unauthorized callers receive the same `404` as an unknown route.
-5. **Do not retry non-retryable codes** in loops; `retryable: false` means the same request will fail the same way until configuration or schema changes.
+## Operation boundaries
 
-## Health endpoints
+Each step reports the operation that failed, so a log line names the exact stage:
 
-| Endpoint | Access | Returns |
+| Operation | Raised by |
+| --- | --- |
+| `auth.signup.lookup` / `auth.signup.create-user` | `signUpEmail()` — user read, then user + credential insert |
+| `auth.signup.password-hash` | `signUpEmail()` — scrypt hashing |
+| `auth.verification-token.verify` / `.reset` | token issuance for verification / reset |
+| `auth.signin.lookup` / `auth.signin.password-verify` | `signInEmail()` — credential read, then scrypt verify |
+| `auth.session.create` / `.lookup` | `createSessionForUser()`, `getSession()` |
+| `auth.signout` | `signOut()` |
+| `auth.verify-email.lookup` / `.confirm` | `verifyEmail()` |
+| `auth.resend-verification.lookup` | `resendVerificationEmail()` |
+| `auth.reset-password.request-lookup` / `.lookup` / `.password-hash` / `.apply` | `requestPasswordReset()`, `resetPassword()` |
+| `auth.oauth.google.user` | `signInOrCreateGoogleUser()` |
+
+A wrong password returns `INVALID_EMAIL_OR_PASSWORD` (401) — never a hashing
+failure. `AUTH_PASSWORD_VERIFY_ERROR` is reserved for the KDF actually erroring.
+
+## Correlation, logging and redaction
+
+Unexpected failures emit exactly one structured JSON line:
+
+```json
+{"severity":"critical","timestamp":"…","service":"seoflow","event":"AUTH_REQUEST_FAILED",
+ "operation":"auth.signin","code":"DATABASE_TABLE_MISSING","category":"database",
+ "severity":"critical","referenceId":"108e9014-…","requestId":"…","method":"POST",
+ "path":"/api/auth/sign-in","statusCode":500,"retryable":false,"latencyMs":12,
+ "errorName":"Error","errorMessage":"relation \"user\" does not exist","pgCode":"42P01",
+ "details":{"pgCode":"42P01","reason":"undefined_table"}}
+```
+
+Search the runtime logs for the reference ID the user reports. Passwords, hashes,
+session tokens, cookies, authorization headers, OAuth secrets, verification
+tokens, connection strings and email addresses are redacted by key and by value
+pattern before the line is written.
+
+## Database and migration diagnostics
+
+`npm run db:verify` (`scripts/verify-migrations.mjs`) is a **read-only** check
+that never creates, alters or deletes data. It verifies:
+
+- connectivity (`SELECT 1`)
+- presence of `user`, `session`, `account`, `verification`
+- presence of every required column
+- migration journal count vs. the number of migration files on disk
+
+```bash
+DATABASE_URL=postgres://… npm run db:verify   # exit 0 healthy, 1 problems, 2 bad config
+```
+
+No destructive migration is ever run automatically. `npm run db:migrate`
+(`drizzle-kit migrate`) is additive and must be run deliberately.
+
+`npm run auth:verify-config` (`scripts/verify-auth-config.mjs`) checks the
+authentication environment without reading values: it reports presence, the
+secret's length class, whether `NEXT_PUBLIC_APP_URL` is an absolute https URL,
+and whether SMTP/Google OAuth are fully configured. It exits non-zero when a
+blocking variable is missing.
+
+`GET /api/health/database` and `GET /api/health/auth` expose the same checks
+(read-only), including `missingTables`, `missingColumns`, `migrationRequired`,
+`appliedMigrations` and per-integration configuration flags — booleans, counts
+and codes only, never secret values.
+
+## Environment variables verified in production
+
+Presence/validity is checked without printing values:
+
+| Variable | Required | Failure code shown by diagnostics |
 | --- | --- | --- |
-| `GET /api/health` | public | `{status:"ok", service:"SEOFlow", timestamp}` or 503 `{status:"error", code, referenceId, message}` |
-| `GET /api/health/database` | diagnostics key or super-admin | Environment presence booleans, `SELECT 1` latency, auth-schema check (missing tables/columns by name), pool stats. 503 when unhealthy. |
-| `GET /api/health/auth` | diagnostics key or super-admin | Secret presence/strength (boolean only), base-URL validity, Google OAuth/SMTP presence, auth-schema check. 503 when unhealthy. |
+| `DATABASE_URL` | yes | `DATABASE_CONFIGURATION_ERROR` |
+| `AUTH_SECRET` (or `SESSION_SECRET`) | yes, ≥32 chars | `AUTH_SECRET_MISSING` / `AUTH_SECRET_INVALID` |
+| `NEXT_PUBLIC_APP_URL` | yes, absolute https | `AUTH_CONFIGURATION_ERROR` |
+| `SMTP_HOST` / `SMTP_USER` / `SMTP_PASSWORD` | yes for email | `EMAIL_DELIVERY_ERROR` |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | yes for Google sign-in | `GOOGLE_OAUTH_CONFIGURATION_ERROR` |
+| `SECRETS_ENCRYPTION_KEY` | yes for integrations | — |
+| `HEALTH_DIAGNOSTICS_KEY` | optional | — |
 
-Neither detailed endpoint returns secret values, connection strings, hosts or SQL — booleans, counts and codes only. Without `HEALTH_DIAGNOSTICS_KEY` and a super-admin session they answer `404 {"status":"error","code":"NOT_FOUND","message":"Not found."}`.
+## What users never see
 
-## Structured log format
-
-One JSON object per line: `severity` (DEBUG/INFO/WARN/ERROR/FATAL), `timestamp`, `service`, `environment`, `event`, plus `code`, `referenceId`, `operation`, `method`, `path`, `requestId`, `latencyMs`, `pgSqlState`, `retryable` and sanitized error details (`errorName`, `errorMessage` truncated and redacted). Passwords, cookies, authorization headers, tokens, connection strings and email addresses are redacted by key name and by value pattern.
+SQL statements, table/column names, SQLSTATEs, hosts, ports, usernames,
+connection strings, stack traces, secret values, session/verification tokens and
+whether a given email address has an account.

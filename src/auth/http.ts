@@ -2,7 +2,10 @@ import { randomUUID } from "node:crypto";
 import { ZodError } from "zod";
 import {
   ERROR_CODES,
-  classifyAuthError
+  buildErrorResponseBody,
+  classifyAuthError,
+  metadataForCode,
+  type ErrorCategory
 } from "@/lib/errors";
 import { HttpError, readJson } from "@/lib/http";
 import { logger, errorDiagnostics } from "@/lib/logger";
@@ -66,13 +69,58 @@ function assertTrustedOrigin(request: Request): void {
   }
 }
 
+function jsonResponse(body: unknown, status: number, extraHeaders: Record<string, string> = {}): Response {
+  return Response.json(body, {
+    status,
+    headers: { "Cache-Control": "no-store", ...extraHeaders }
+  });
+}
+
+/**
+ * Structured error body shared by every authentication route.
+ *
+ * Canonical shape (machine-readable, consumable by the frontend):
+ *   { success: false, error: { code, message, category, referenceId, retryable, action, severity, status } }
+ *
+ * The legacy flat fields (`code`, `message`, `referenceId`, `retryable`) are
+ * mirrored at the top level so older clients keep working unchanged.
+ */
+function errorBody(input: {
+  code: string;
+  message?: string;
+  status: number;
+  category?: ErrorCategory;
+  retryable?: boolean;
+  severity?: "info" | "warning" | "error" | "critical";
+  action?: string;
+  referenceId?: string | null;
+  operation?: string;
+  issues?: unknown[];
+}): Record<string, unknown> {
+  const payload = buildErrorResponseBody(input);
+  const { code, message, referenceId, retryable } = payload.error;
+  return {
+    ...payload,
+    code,
+    message,
+    ...(referenceId ? { referenceId } : {}),
+    retryable
+  };
+}
+
 /**
  * Standard HTTP wrapper for authentication route handlers.
  *
- * - Validates Origin on state-changing requests (CSRF protection).
- * - Returns expected 4xx AuthErrors cleanly without reference IDs.
- * - Classifies unexpected / database / email errors into stable codes with
- *   a single traceable reference ID and sanitized JSON log line.
+ * Guarantees:
+ * 1. Validates Origin on state-changing requests (CSRF protection).
+ * 2. Preserves known application errors and their original codes — a known
+ *    meaningful error is never replaced by a generic one.
+ * 3. Classifies PostgreSQL/Drizzle evidence (SQLSTATE read from the cause
+ *    chain) into specific codes such as DATABASE_TABLE_MISSING.
+ * 4. Generates exactly one reference ID per unexpected failure and logs it,
+ *    so the ID shown to the user matches the server log entry.
+ * 5. Returns the structured `{ success: false, error: { … } }` body and never
+ *    exposes SQL, connection strings, stack traces or secret values.
  */
 export async function handleAuthRoute(
   request: Request,
@@ -94,31 +142,61 @@ export async function handleAuthRoute(
     assertTrustedOrigin(request);
     return await handler();
   } catch (error) {
+    // --- Expected client outcomes: no incident reference ID is generated. ---
     if (isAuthError(error)) {
-      return Response.json(
-        { code: error.code, message: error.message },
-        { status: error.status, headers: { "Cache-Control": "no-store" } }
+      return jsonResponse(
+        errorBody({
+          code: error.code,
+          message: error.message,
+          status: error.status,
+          category: error.category,
+          action: error.action,
+          referenceId: null,
+          operation
+        }),
+        error.status
       );
     }
 
     if (error instanceof ZodError) {
-      return Response.json(
-        { code: "VALIDATION_ERROR", message: error.issues[0]?.message ?? "The request did not pass validation." },
-        { status: 400, headers: { "Cache-Control": "no-store" } }
+      return jsonResponse(
+        errorBody({
+          code: ERROR_CODES.AUTH_VALIDATION_ERROR,
+          message: error.issues[0]?.message ?? "The request did not pass validation.",
+          status: 400,
+          referenceId: null,
+          operation,
+          issues: error.issues
+        }),
+        400
       );
     }
 
     if (error instanceof HttpError) {
-      return Response.json(
-        { code: error.code, message: error.message },
-        { status: error.status, headers: { "Cache-Control": "no-store" } }
+      const metadata = metadataForCode(error.code);
+      return jsonResponse(
+        errorBody({
+          code: error.code,
+          message: error.message,
+          status: error.status,
+          category: metadata.category,
+          retryable: metadata.retryable,
+          action: metadata.action,
+          referenceId: null,
+          operation
+        }),
+        error.status
       );
     }
 
-    const appError = classifyAuthError(error, operation, ERROR_CODES.INTERNAL_ERROR);
+    // --- Unexpected failure: classify, log, and report once. ---
+    const appError = classifyAuthError(error, operation, ERROR_CODES.AUTH_INTERNAL_ERROR);
+
     logger.error("AUTH_REQUEST_FAILED", {
       operation,
       code: appError.code,
+      category: appError.category,
+      severity: appError.severity,
       referenceId: appError.referenceId,
       requestId,
       method,
@@ -126,17 +204,24 @@ export async function handleAuthRoute(
       statusCode: appError.statusCode,
       retryable: appError.retryable,
       latencyMs: Date.now() - started,
-      ...errorDiagnostics(error)
+      ...errorDiagnostics(error),
+      ...(appError.details ? { details: appError.details } : {})
     });
 
-    return Response.json(
-      {
+    return jsonResponse(
+      errorBody({
         code: appError.code,
-        referenceId: appError.referenceId,
         message: appError.message,
-        retryable: appError.retryable
-      },
-      { status: appError.statusCode, headers: { "Cache-Control": "no-store" } }
+        status: appError.statusCode,
+        category: appError.category,
+        retryable: appError.retryable,
+        severity: appError.severity,
+        action: appError.action,
+        referenceId: appError.referenceId,
+        operation
+      }),
+      appError.statusCode,
+      { "x-reference-id": appError.referenceId, "x-request-id": requestId }
     );
   }
 }

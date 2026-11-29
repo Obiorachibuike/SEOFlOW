@@ -19,29 +19,40 @@ function isProductionBuild(): boolean {
   return process.env.NEXT_PHASE === "phase-production-build";
 }
 
+/** Minimum acceptable length for the authentication signing key. */
+export const AUTH_SECRET_MIN_LENGTH = 32;
+
 /**
- * Resolve the server-side authentication secret (`AUTH_SECRET`, or fallback
- * `SESSION_SECRET`). A build-time placeholder is used only while `next build`
- * collects page data; production runtime fails closed if unset.
+ * Resolve the server-side authentication secret (`AUTH_SECRET`, or the legacy
+ * fallback `SESSION_SECRET`).
+ *
+ * - A build-time placeholder is used only while `next build` collects page
+ *   data.
+ * - Production runtime fails closed: a missing key raises
+ *   AUTH_SECRET_MISSING, a too-short key raises AUTH_SECRET_INVALID.
+ * - The thrown errors never contain the secret value.
  */
 export function resolveAuthSecret(): string {
   const secret = process.env.AUTH_SECRET?.trim() || process.env.SESSION_SECRET?.trim();
   if (secret) {
-    if (isProductionRuntime() && secret.length < 32) {
+    if (isProductionRuntime() && secret.length < AUTH_SECRET_MIN_LENGTH) {
       logger.warn("AUTH_CONFIGURATION_WARNING", {
         operation: "auth.config",
-        reason: "AUTH_SECRET is shorter than 32 characters"
+        reason: `AUTH_SECRET is shorter than ${AUTH_SECRET_MIN_LENGTH} characters`
+      });
+      if (process.env.AUTH_SECRET_ALLOW_SHORT === "true") return secret;
+      throw new AppError(ERROR_CODES.AUTH_SECRET_INVALID, PUBLIC_MESSAGES.AUTH_SECRET_INVALID, {
+        operation: "auth.config",
+        details: { variable: "AUTH_SECRET", reason: `must contain at least ${AUTH_SECRET_MIN_LENGTH} characters` }
       });
     }
     return secret;
   }
   if (isProductionBuild()) return "build-only-secret-never-use-this-at-runtime-32-characters";
   if (isProductionRuntime()) {
-    throw new AppError(ERROR_CODES.AUTH_CONFIGURATION_ERROR, PUBLIC_MESSAGES.AUTH_CONFIGURATION_ERROR, {
+    throw new AppError(ERROR_CODES.AUTH_SECRET_MISSING, PUBLIC_MESSAGES.AUTH_SECRET_MISSING, {
       operation: "auth.config",
-      category: "configuration",
-      retryable: false,
-      details: { reason: "AUTH_SECRET must be set in production" }
+      details: { reason: "Neither AUTH_SECRET nor SESSION_SECRET is set in production" }
     });
   }
   return "local-development-secret-change-this-before-deploying-32-characters";
@@ -60,11 +71,11 @@ export function resolveAppUrl(): string {
     }
     return url.origin;
   } catch {
+    // A value exists but is malformed: this is a configuration error, not a
+    // missing variable.
     throw new AppError(ERROR_CODES.AUTH_CONFIGURATION_ERROR, PUBLIC_MESSAGES.AUTH_CONFIGURATION_ERROR, {
       operation: "auth.config",
-      category: "configuration",
-      retryable: false,
-      details: { reason: "NEXT_PUBLIC_APP_URL must be an absolute http(s) URL" }
+      details: { variable: "NEXT_PUBLIC_APP_URL", reason: "must be an absolute http(s) URL" }
     });
   }
 }
