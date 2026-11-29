@@ -3,6 +3,11 @@
  *
  * Production-grade behavior:
  * - DATABASE_URL is validated lazily (never throws at module import time).
+ * - All SEOFlow tables and enums live inside the dedicated `seoflow` PostgreSQL
+ *   schema (explicitly qualified in every Drizzle query), preventing collisions
+ *   on shared PostgreSQL instances and removing any reliance on startup
+ *   `search_path` / `statement_timeout` parameters that transaction-pooling
+ *   proxies (e.g. Neon PgBouncer `-pooler`) reject with SQLSTATE `08P01`.
  * - A single shared connection pool is reused per runtime (per serverless
  *   container / long-running process). It is never created per request and
  *   never closed after a request.
@@ -17,6 +22,7 @@
 import { Pool, type PoolConfig } from "pg";
 import { drizzle, type NodePgDatabase } from "drizzle-orm/node-postgres";
 import * as schema from "./schema";
+import { SEOFLOW_DB_SCHEMA } from "./schema";
 import { logger, errorDiagnostics } from "@/lib/logger";
 import {
   AppError,
@@ -26,6 +32,7 @@ import {
   type ErrorCode
 } from "@/lib/errors";
 
+export { SEOFLOW_DB_SCHEMA };
 export const REQUIRED_AUTH_TABLES = ["user", "session", "account", "verification"] as const;
 export type RequiredAuthTable = (typeof REQUIRED_AUTH_TABLES)[number];
 
@@ -163,9 +170,10 @@ function parseConnectionTimeout(): number {
 }
 
 /**
- * Bound how long any single statement may run (default 15s, override with
- * DATABASE_QUERY_TIMEOUT_MS). Prevents one pathological query from pinning
- * every pool slot and starving authentication traffic.
+ * Bound how long any single query may wait on the client (default 15s, override
+ * with DATABASE_QUERY_TIMEOUT_MS). Enforced client-side in `pg` rather than as
+ * a PostgreSQL StartupMessage parameter so PgBouncer / Neon `-pooler` endpoints
+ * never reject connections with SQLSTATE 08P01.
  */
 function parseQueryTimeout(): number {
   const raw = process.env.DATABASE_QUERY_TIMEOUT_MS?.trim();
@@ -178,24 +186,12 @@ function parseQueryTimeout(): number {
 
 export function buildPoolConfig(connectionString: string): PoolConfig {
   const isProduction = process.env.NODE_ENV === "production";
-  let existingOptions = "";
-  try {
-    existingOptions = new URL(connectionString).searchParams.get("options")?.trim() ?? "";
-  } catch {
-    // resolveDatabaseConfig() normally validates this first; avoid throwing
-    // from configuration inspection helpers on malformed input.
-  }
   return {
     connectionString,
-    // Every unqualified Drizzle mapping is intentionally pinned to public.
-    // This prevents per-role search_path drift from silently moving ORM calls
-    // onto an unexpected schema.
-    options: `${existingOptions} -c search_path=public`.trim(),
     max: parsePoolMax(isProduction),
     idleTimeoutMillis: 30_000,
     connectionTimeoutMillis: parseConnectionTimeout(),
     query_timeout: parseQueryTimeout(),
-    statement_timeout: parseQueryTimeout(),
     allowExitOnIdle: true,
     ssl: resolveSsl(connectionString)
   };
@@ -328,26 +324,26 @@ export type AuthSchemaResult =
       referenceId: string;
       /** True when the failure is a missing relation (migrations never ran). */
       migrationRequired: boolean;
-      /** Migrations recorded in drizzle.__drizzle_migrations, when readable. */
+      /** Migrations recorded in seoflow.__drizzle_migrations, when readable. */
       appliedMigrations?: string[];
       /** Safe operator guidance; never contains SQL, hosts or credentials. */
       action: string;
     };
 
 /**
- * Read the migration journal (`drizzle.__drizzle_migrations`) when it exists.
- * Returns undefined when the table is absent (i.e. `drizzle-kit migrate` has
+ * Read the migration journal (`seoflow.__drizzle_migrations`) when it exists.
+ * Returns undefined when the table or schema is absent (i.e. migrations have
  * never run) or unreadable. Counts only — no credentials, no SQL.
  */
 export async function readAppliedMigrations(): Promise<string[] | undefined> {
   try {
     const result = await getPool().query<{ hash: string; created_at: string }>(
-      "SELECT hash, created_at FROM drizzle.__drizzle_migrations ORDER BY created_at"
+      `SELECT hash, created_at FROM "${SEOFLOW_DB_SCHEMA}"."__drizzle_migrations" ORDER BY created_at`
     );
     return result.rows.map((row) => String(row.created_at));
   } catch (error) {
     const code = typeof (error as { code?: unknown })?.code === "string" ? (error as { code: string }).code : "";
-    // An absent journal is expected before the first migration. Permission,
+    // An absent journal/schema is expected before the first migration. Permission,
     // connection, and other catalog failures must not masquerade as an empty
     // migration history; let the caller classify them separately.
     if (code === "42P01" || code === "3F000") return undefined;
@@ -355,14 +351,14 @@ export async function readAppliedMigrations(): Promise<string[] | undefined> {
   }
 }
 
-/** Verifies that the authentication tables and critical columns exist. */
+/** Verifies that the authentication tables and critical columns exist in `seoflow`. */
 export async function checkAuthSchema(): Promise<AuthSchemaResult> {
   try {
     const client = getPool();
     const result = await client.query<{ table_name: string; column_name: string }>(
       `SELECT table_name, column_name
          FROM information_schema.columns
-        WHERE table_schema = 'public'
+        WHERE table_schema = '${SEOFLOW_DB_SCHEMA}'
           AND table_name = ANY($1::text[])`,
       [[...REQUIRED_AUTH_TABLES]]
     );

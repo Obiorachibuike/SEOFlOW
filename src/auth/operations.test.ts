@@ -235,7 +235,7 @@ describe("authentication operation boundaries (PGlite)", () => {
   }
 
   it("reports a missing user table as DATABASE_TABLE_MISSING on signup", async () => {
-    await withDriftedAuth('DROP TABLE "user" CASCADE', async (driftedAuth) => {
+    await withDriftedAuth('DROP TABLE "seoflow"."user" CASCADE', async (driftedAuth) => {
       const error = await expectFailure(
         driftedAuth.signUpEmail({
           name: "Ada Lovelace",
@@ -251,7 +251,7 @@ describe("authentication operation boundaries (PGlite)", () => {
   }, 60_000);
 
   it("reports a missing account table as DATABASE_TABLE_MISSING on signup", async () => {
-    await withDriftedAuth('DROP TABLE "account" CASCADE', async (driftedAuth) => {
+    await withDriftedAuth('DROP TABLE "seoflow"."account" CASCADE', async (driftedAuth) => {
       await expectFailure(
         driftedAuth.signUpEmail({
           name: "Ada Lovelace",
@@ -264,7 +264,7 @@ describe("authentication operation boundaries (PGlite)", () => {
   }, 60_000);
 
   it("reports a missing verification table as DATABASE_TABLE_MISSING when issuing the token", async () => {
-    await withDriftedAuth('DROP TABLE "verification" CASCADE', async (driftedAuth) => {
+    await withDriftedAuth('DROP TABLE "seoflow"."verification" CASCADE', async (driftedAuth) => {
       await expectFailure(
         driftedAuth.signUpEmail({
           name: "Ada Lovelace",
@@ -285,10 +285,10 @@ describe("authentication operation boundaries (PGlite)", () => {
         password: "correct horse battery"
       });
       expect(signedUp.user).toBeTruthy();
-      await fresh.client.query('UPDATE "user" SET email_verified = true WHERE email = $1', [
+      await fresh.client.query('UPDATE "seoflow"."user" SET email_verified = true WHERE email = $1', [
         "session-drift@example.com"
       ]);
-      await fresh.client.exec('DROP TABLE "session" CASCADE');
+      await fresh.client.exec('DROP TABLE "seoflow"."session" CASCADE');
 
       const error = await expectFailure(
         fresh.auth.signInEmail({ email: "session-drift@example.com", password: "correct horse battery" }),
@@ -301,7 +301,7 @@ describe("authentication operation boundaries (PGlite)", () => {
   }, 60_000);
 
   it("reports a missing session table when reading a session", async () => {
-    await withDriftedAuth('DROP TABLE "session" CASCADE', async (driftedAuth) => {
+    await withDriftedAuth('DROP TABLE "seoflow"."session" CASCADE', async (driftedAuth) => {
       await expectFailure(driftedAuth.getSession({ headers: new Headers({ cookie: "seoflow_session=abc" }) }), {
         code: "DATABASE_TABLE_MISSING",
         operation: "auth.session.lookup"
@@ -310,7 +310,7 @@ describe("authentication operation boundaries (PGlite)", () => {
   }, 60_000);
 
   it("reports a missing column as DATABASE_COLUMN_MISSING", async () => {
-    await withDriftedAuth('ALTER TABLE "user" DROP COLUMN "email_verified"', async (driftedAuth) => {
+    await withDriftedAuth('ALTER TABLE "seoflow"."user" DROP COLUMN "email_verified"', async (driftedAuth) => {
       await expectFailure(
         driftedAuth.signInEmail({ email: "column@example.com", password: "correct horse battery" }),
         { code: "DATABASE_COLUMN_MISSING", operation: "auth.signin.lookup" }
@@ -343,7 +343,7 @@ describe("authentication operation boundaries (PGlite)", () => {
 
   it("reports password verification failures as AUTH_PASSWORD_VERIFY_ERROR", async () => {
     await auth.signUpEmail({ name: "Verify Fail", email: "verifyfail@example.com", password: "correct horse battery" });
-    await client.query('UPDATE "user" SET email_verified = true WHERE email = $1', ["verifyfail@example.com"]);
+    await client.query('UPDATE "seoflow"."user" SET email_verified = true WHERE email = $1', ["verifyfail@example.com"]);
     passwordFaults.verify = true;
     const error = await expectFailure(
       auth.signInEmail({ email: "verifyfail@example.com", password: "correct horse battery" }),
@@ -354,7 +354,7 @@ describe("authentication operation boundaries (PGlite)", () => {
 
   it("treats a wrong password as invalid credentials, never as a hashing failure", async () => {
     await auth.signUpEmail({ name: "Wrong Pass", email: "wrongpass@example.com", password: "correct horse battery" });
-    await client.query('UPDATE "user" SET email_verified = true WHERE email = $1', ["wrongpass@example.com"]);
+    await client.query('UPDATE "seoflow"."user" SET email_verified = true WHERE email = $1', ["wrongpass@example.com"]);
     const error = await expectFailure(
       auth.signInEmail({ email: "wrongpass@example.com", password: "not-the-password" }),
       { code: "INVALID_EMAIL_OR_PASSWORD" }
@@ -364,7 +364,7 @@ describe("authentication operation boundaries (PGlite)", () => {
 
   it("reports a session insertion failure as AUTH_SESSION_CREATE_ERROR after credentials succeed", async () => {
     await auth.signUpEmail({ name: "Session Fail", email: "sessionfail@example.com", password: "correct horse battery" });
-    await client.query('UPDATE "user" SET email_verified = true WHERE email = $1', ["sessionfail@example.com"]);
+    await client.query('UPDATE "seoflow"."user" SET email_verified = true WHERE email = $1', ["sessionfail@example.com"]);
     const broken = faultyDatabase(database, { insertOn: { session: new Error("pool closed unexpectedly") } });
     const error = await expectFailure(
       createSeoFlowAuth(broken).signInEmail({ email: "sessionfail@example.com", password: "correct horse battery" }),
@@ -406,7 +406,7 @@ describe("authentication operation boundaries (PGlite)", () => {
     expect(error.message).toMatch(/could not send the requested email/i);
     expect(error.message).not.toMatch(/SMTP connection refused/);
     // The unverified user is cleaned up so the visitor can retry.
-    const rows = await client.query('SELECT id FROM "user" WHERE email = $1', ["mailfail@example.com"]);
+    const rows = await client.query('SELECT id FROM "seoflow"."user" WHERE email = $1', ["mailfail@example.com"]);
     expect(rows.rows).toHaveLength(0);
   });
 
@@ -422,9 +422,9 @@ describe("authentication operation boundaries (PGlite)", () => {
       () => null
     );
     expect(token).toBeNull(); // verification still required: expected 403
-    await client.query('UPDATE "user" SET email_verified = true WHERE email = $1', ["expired@example.com"]);
+    await client.query('UPDATE "seoflow"."user" SET email_verified = true WHERE email = $1', ["expired@example.com"]);
     const signedIn = await auth.signInEmail({ email: "expired@example.com", password: "correct horse battery" });
-    await client.query('UPDATE "session" SET expires_at = now() - interval \'1 hour\' WHERE token IS NOT NULL');
+    await client.query('UPDATE "seoflow"."session" SET expires_at = now() - interval \'1 hour\' WHERE token IS NOT NULL');
     const session = await auth.getSession({
       headers: new Headers({ cookie: `seoflow_session=${signedIn.sessionToken}` })
     });
@@ -439,7 +439,7 @@ describe("authentication operation boundaries (PGlite)", () => {
   });
 
   it("reports a password-reset lookup failure as DATABASE_TABLE_MISSING", async () => {
-    await withDriftedAuth('DROP TABLE "verification" CASCADE', async (driftedAuth) => {
+    await withDriftedAuth('DROP TABLE "seoflow"."verification" CASCADE', async (driftedAuth) => {
       await expectFailure(driftedAuth.resetPassword({ token: "a".repeat(43), newPassword: "brand new password 9" }), {
         code: "DATABASE_TABLE_MISSING",
         operation: "auth.reset-password.lookup"
@@ -448,7 +448,7 @@ describe("authentication operation boundaries (PGlite)", () => {
   }, 60_000);
 
   it("reports Google user provisioning failures without exposing SQL", async () => {
-    await withDriftedAuth('DROP TABLE "account" CASCADE', async (driftedAuth) => {
+    await withDriftedAuth('DROP TABLE "seoflow"."account" CASCADE', async (driftedAuth) => {
       const error = await expectFailure(
         driftedAuth.signInOrCreateGoogleUser({ googleSub: "g-1", email: "google@example.com", name: "Grace" }),
         { code: "DATABASE_TABLE_MISSING", operation: "auth.oauth.google.user" }
@@ -461,13 +461,13 @@ describe("authentication operation boundaries (PGlite)", () => {
     const fresh = await freshAuth();
     try {
       await fresh.client.query(
-        `INSERT INTO "user" (id, name, email, created_at, updated_at) VALUES ($1, $2, $3, now(), now())`,
+        `INSERT INTO "seoflow"."user" (id, name, email, created_at, updated_at) VALUES ($1, $2, $3, now(), now())`,
         ["user-1", "Ada", "duplicate@example.com"]
       );
       let pgError: unknown;
       try {
         await fresh.client.query(
-          `INSERT INTO "user" (id, name, email, created_at, updated_at) VALUES ($1, $2, $3, now(), now())`,
+          `INSERT INTO "seoflow"."user" (id, name, email, created_at, updated_at) VALUES ($1, $2, $3, now(), now())`,
           ["user-2", "Ada Again", "duplicate@example.com"]
         );
       } catch (error) {

@@ -139,22 +139,26 @@ describe("buildPoolConfig / TLS resolution", () => {
     });
   });
 
-  it("applies serverless-friendly pool sizing", async () => {
+  it("applies serverless-friendly pool sizing and avoids PgBouncer-incompatible startup parameters", async () => {
     vi.stubEnv("NODE_ENV", "production");
-    process.env.DATABASE_URL = "postgres://u:p@db.internal:5432/db";
-    const { buildPoolConfig } = await importDb();
+    process.env.DATABASE_URL = "postgres://u:p@ep-example-pooler.us-east-1.aws.neon.tech:5432/neondb?sslmode=require";
+    const { buildPoolConfig, SEOFLOW_DB_SCHEMA } = await importDb();
     const config = buildPoolConfig(process.env.DATABASE_URL);
+    expect(SEOFLOW_DB_SCHEMA).toBe("seoflow");
     expect(config.max).toBe(3);
     expect(config.connectionTimeoutMillis).toBe(5000);
+    expect(config.query_timeout).toBe(15000);
     expect(config.allowExitOnIdle).toBe(true);
-    expect(config.options).toBe("-c search_path=public");
+    expect(config.options).toBeUndefined();
+    expect(config.statement_timeout).toBeUndefined();
   });
 
-  it("pins the Drizzle connection search path to public and preserves existing PostgreSQL options", async () => {
-    process.env.DATABASE_URL = "postgres://u:p@localhost:5432/db?options=-c%20statement_timeout%3D5000";
+  it("does not inject startup options that break pooled PostgreSQL proxies", async () => {
+    process.env.DATABASE_URL = "postgres://u:p@localhost:5432/db";
     const { buildPoolConfig } = await importDb();
     const config = buildPoolConfig(process.env.DATABASE_URL);
-    expect(config.options).toBe("-c statement_timeout=5000 -c search_path=public");
+    expect(config.options).toBeUndefined();
+    expect(config.statement_timeout).toBeUndefined();
   });
 
   it("validates PG_POOL_MAX and DATABASE_CONNECTION_TIMEOUT_MS overrides", async () => {

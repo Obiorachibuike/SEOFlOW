@@ -69,7 +69,7 @@ describe("migrations produce a working authentication schema", () => {
       await applyMigrations(client);
       const result = await client.query<{ table_name: string }>(
         `SELECT table_name FROM information_schema.tables
-         WHERE table_schema = 'public' AND table_name IN ('user','session','account','verification')
+         WHERE table_schema = 'seoflow' AND table_name IN ('user','session','account','verification')
          ORDER BY table_name`
       );
       expect(result.rows.map((row) => row.table_name)).toEqual(["account", "session", "user", "verification"]);

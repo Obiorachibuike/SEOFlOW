@@ -1,8 +1,11 @@
 #!/usr/bin/env node
 /**
- * Read-only production schema and migration-history verification.
- * No DDL or data changes are made. Output contains only safe catalog metadata;
- * connection strings, row data, SQL text and driver messages are never printed.
+ * Read-only production schema and migration-history verification for SEOFlow's
+ * dedicated `seoflow` PostgreSQL schema.
+ * No DDL or data changes are made, and no PgBouncer-incompatible startup
+ * parameters (`options`, `statement_timeout`) are sent. Output contains only
+ * safe catalog metadata; connection strings, row data, SQL text and driver
+ * messages are never printed.
  *
  * Exit codes: 0 = healthy, 1 = database/schema/history problem, 2 = bad config.
  */
@@ -14,6 +17,7 @@ import { fileURLToPath } from "node:url";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const DRIZZLE_DIR = join(ROOT, "drizzle");
+const TARGET_SCHEMA = "seoflow";
 const REQUIRED_AUTH_COLUMNS = {
   user: ["id", "name", "email", "email_verified", "image", "platform_role", "created_at", "updated_at"],
   session: ["id", "expires_at", "token", "created_at", "updated_at", "ip_address", "user_agent", "user_id"],
@@ -92,7 +96,7 @@ function readManifest() {
   }
 
   return entries.map((entry) => {
-    const sql = readFileSync(join(DRIZZLE_DIR, `${entry.tag}.sql`));
+    const sql = readFileSync(join(DRIZZLE_DIR, `${entry.tag}.sql`), "utf8");
     return {
       tag: entry.tag,
       createdAt: entry.when,
@@ -144,12 +148,10 @@ async function main() {
   }
 
   const { Pool } = await import("pg");
-  const existingOptions = parsed.searchParams.get("options")?.trim() ?? "";
   const pool = new Pool({
     connectionString,
-    options: `${existingOptions} -c search_path=public`.trim(),
     ssl: resolveSsl(connectionString),
-    max: 2,
+    max: 1,
     connectionTimeoutMillis: 10_000,
     query_timeout: 15_000,
     application_name: "seoflow-readonly-schema-check"
@@ -160,12 +162,18 @@ async function main() {
     const context = await pool.query(
       "SELECT current_database() AS database_name, current_schema() AS schema_name, current_setting('search_path') AS search_path"
     );
+    const schemaCheck = await pool.query(
+      "SELECT nspname FROM pg_namespace WHERE nspname = $1",
+      [TARGET_SCHEMA]
+    );
+    const schemaPresent = schemaCheck.rows.length > 0;
+
     const columns = await pool.query(
       `SELECT table_name, column_name
          FROM information_schema.columns
-        WHERE table_schema = 'public'
+        WHERE table_schema = $2
           AND table_name = ANY($1::text[])`,
-      [Object.keys(REQUIRED_AUTH_COLUMNS)]
+      [Object.keys(REQUIRED_AUTH_COLUMNS), TARGET_SCHEMA]
     );
     const present = new Map();
     for (const row of columns.rows) {
@@ -192,9 +200,9 @@ async function main() {
          FROM pg_constraint AS constraint_row
          JOIN pg_class AS table_relation ON table_relation.oid = constraint_row.conrelid
          JOIN pg_namespace AS table_schema ON table_schema.oid = table_relation.relnamespace
-        WHERE table_schema.nspname = 'public'
+        WHERE table_schema.nspname = $2
           AND table_relation.relname = ANY($1::text[])`,
-      [Object.keys(REQUIRED_AUTH_CONSTRAINT_TYPES)]
+      [Object.keys(REQUIRED_AUTH_CONSTRAINT_TYPES), TARGET_SCHEMA]
     );
     const constraintMap = new Map(constraints.rows.map((row) => [
       `${row.table_name}.${row.constraint_name}`,
@@ -209,19 +217,22 @@ async function main() {
     }
 
     const indexes = await pool.query(
-      "SELECT indexname FROM pg_indexes WHERE schemaname = 'public' AND indexname = ANY($1::text[])",
-      [REQUIRED_AUTH_INDEXES]
+      "SELECT indexname FROM pg_indexes WHERE schemaname = $2 AND indexname = ANY($1::text[])",
+      [REQUIRED_AUTH_INDEXES, TARGET_SCHEMA]
     );
     const presentIndexes = new Set(indexes.rows.map((row) => row.indexname));
     const missingIndexes = REQUIRED_AUTH_INDEXES.filter((name) => !presentIndexes.has(name));
 
     let applied = null;
     try {
-      const history = await pool.query("SELECT hash, created_at FROM drizzle.__drizzle_migrations ORDER BY created_at ASC");
+      const history = await pool.query(
+        `SELECT hash, created_at FROM "${TARGET_SCHEMA}"."__drizzle_migrations" ORDER BY created_at ASC, id ASC`
+      );
       applied = history.rows;
     } catch (error) {
-      if (sqlStateFrom(error) !== "42P01") throw error;
-      // No journal table means the migration runner has never initialized this DB.
+      const state = sqlStateFrom(error);
+      if (state !== "42P01" && state !== "3F000") throw error;
+      // No journal table/schema means the migration runner has never initialized this DB.
     }
 
     const historyMatches = applied !== null && applied.length === manifest.length && manifest.every((expected, index) => {
@@ -230,7 +241,7 @@ async function main() {
     });
     const contextRow = context.rows[0];
     const healthy =
-      contextRow?.schema_name === "public" &&
+      schemaPresent &&
       missingTables.length === 0 &&
       missingColumns.length === 0 &&
       missingConstraints.length === 0 &&
@@ -241,9 +252,10 @@ async function main() {
       ok: healthy,
       latencyMs: Date.now() - started,
       database: contextRow?.database_name ?? null,
-      currentSchema: contextRow?.schema_name ?? null,
+      currentSchema: schemaPresent ? TARGET_SCHEMA : (contextRow?.schema_name ?? null),
       searchPath: contextRow?.search_path ?? null,
-      expectedSchema: "public",
+      expectedSchema: TARGET_SCHEMA,
+      schemaPresent,
       authTables: Object.keys(REQUIRED_AUTH_COLUMNS),
       missingTables,
       missingColumns,
@@ -262,7 +274,7 @@ async function main() {
                 ? "DATABASE_TABLE_MISSING"
                 : missingColumns.length > 0
                   ? "DATABASE_COLUMN_MISSING"
-                  : contextRow?.schema_name !== "public" || missingConstraints.length > 0 || missingIndexes.length > 0
+                  : !schemaPresent || missingConstraints.length > 0 || missingIndexes.length > 0
                     ? "DATABASE_SCHEMA_ERROR"
                     : "DATABASE_MIGRATION_HISTORY_ERROR",
             referenceId: randomUUID(),
