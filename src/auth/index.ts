@@ -1,68 +1,132 @@
-import { betterAuth } from "better-auth";
-import { drizzleAdapter } from "better-auth/adapters/drizzle";
+import { createHmac, randomBytes, randomUUID } from "node:crypto";
+import { and, eq } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
+import { z } from "zod";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
 import { accounts, sessions, users, verifications } from "@/db/schema";
 import { sendAccountEmail } from "@/lib/email";
-import { logger, redactString, errorDiagnostics } from "@/lib/logger";
+import { logger, errorDiagnostics } from "@/lib/logger";
 import { AppError, ERROR_CODES, PUBLIC_MESSAGES, isAppError } from "@/lib/errors";
+import { AuthError } from "./errors";
+import { hashPassword, verifyDummyPassword, verifyPassword } from "./password";
+import {
+  EMAIL_VERIFY_TTL_MS,
+  PASSWORD_RESET_TTL_MS,
+  SESSION_COOKIE_NAME,
+  SESSION_REFRESH_THRESHOLD_MS,
+  SESSION_TTL_MS,
+  isEmailVerificationRequired,
+  parseCookie,
+  resolveAppUrl,
+  resolveAuthSecret,
+  sanitizeCallbackUrl
+} from "./config";
 
-const isProduction = process.env.NODE_ENV === "production";
-const isProductionBuild = process.env.NEXT_PHASE === "phase-production-build";
+export {
+  AuthError,
+  isAuthError
+} from "./errors";
 
-/**
- * Resolve the Better Auth secret. A build-time placeholder is used only while
- * `next build` collects page data; it is never usable at runtime.
- */
-function resolveSecret(): string {
-  const secret = process.env.BETTER_AUTH_SECRET?.trim();
-  if (secret) {
-    if (isProduction && secret.length < 32) {
-      logger.warn("AUTH_CONFIGURATION_WARNING", {
-        operation: "auth.config",
-        reason: "BETTER_AUTH_SECRET is shorter than 32 characters"
-      });
-    }
-    return secret;
-  }
-  if (isProductionBuild) return "build-only-secret-never-use-this-at-runtime-32-characters";
-  if (isProduction) throw new Error("BETTER_AUTH_SECRET must be set in production.");
-  return "local-development-secret-change-this-before-deploying-32-characters";
+export {
+  GOOGLE_OAUTH_STATE_COOKIE_NAME,
+  SESSION_COOKIE_NAME,
+  SESSION_TTL_SECONDS,
+  buildClearSessionCookie,
+  buildSessionCookie,
+  isEmailVerificationRequired,
+  parseCookie,
+  resolveAppUrl,
+  resolveAuthSecret,
+  resolveTrustedOrigins,
+  safeEqualStrings,
+  sanitizeCallbackUrl,
+  signPayload,
+  verifySignedPayload
+} from "./config";
+
+export type SeoFlowDatabase = NodePgDatabase<typeof schema>;
+
+export type AuthUser = {
+  id: string;
+  name: string;
+  email: string;
+  emailVerified: boolean;
+  image: string | null;
+  platformRole: "user" | "super_admin";
+  createdAt: Date;
+  updatedAt: Date;
+};
+
+export type AuthSession = {
+  id: string;
+  userId: string;
+  expiresAt: Date;
+  ipAddress: string | null;
+  userAgent: string | null;
+  createdAt: Date;
+  updatedAt: Date;
+};
+
+export type SessionData = {
+  user: AuthUser;
+  session: AuthSession;
+};
+
+const signUpSchema = z.object({
+  name: z.string().trim().min(2, "Your name must contain at least 2 characters.").max(100, "Your name must be 100 characters or fewer."),
+  email: z.string().trim().email("Please enter a valid email address.").max(320),
+  password: z.string().min(8, "Your password must contain at least 8 characters.").max(128, "Your password must be 128 characters or fewer."),
+  callbackURL: z.string().optional()
+});
+
+const signInSchema = z.object({
+  email: z.string().trim().email("Please enter a valid email address.").max(320),
+  password: z.string().min(1, "Please enter your password.").max(128)
+});
+
+const emailOnlySchema = z.object({
+  email: z.string().trim().email("Please enter a valid email address.").max(320),
+  redirectTo: z.string().optional(),
+  callbackURL: z.string().optional()
+});
+
+const resetPasswordSchema = z.object({
+  token: z.string().trim().min(16, "This password reset link is invalid or has expired.").max(256),
+  newPassword: z.string().min(8, "Your password must contain at least 8 characters.").max(128, "Your password must be 128 characters or fewer.")
+});
+
+function generateOpaqueToken(): string {
+  return randomBytes(32).toString("base64url");
 }
 
-/** Resolve and normalize the application URL (never a database connection string). */
-export function resolveAppUrl(): string {
-  const candidate =
-    process.env.BETTER_AUTH_URL?.trim() ||
-    process.env.NEXT_PUBLIC_APP_URL?.trim() ||
-    "http://localhost:3000";
-  try {
-    const url = new URL(candidate);
-    if (url.protocol !== "https:" && url.protocol !== "http:") {
-      throw new Error("unsupported protocol");
-    }
-    return url.origin;
-  } catch {
-    throw new Error("BETTER_AUTH_URL / NEXT_PUBLIC_APP_URL must be an absolute http(s) URL.");
-  }
+function hashToken(rawToken: string): string {
+  return createHmac("sha256", resolveAuthSecret()).update(rawToken).digest("hex");
 }
 
-function resolveTrustedOrigins(appUrl: string): string[] {
-  const origins = new Set<string>([appUrl]);
-  // Vercel preview deployments get their own hostname; trust it exactly.
-  const vercelUrl = process.env.VERCEL_URL?.trim();
-  if (vercelUrl) {
-    try {
-      origins.add(new URL(`https://${vercelUrl}`).origin);
-    } catch {
-      logger.warn("AUTH_CONFIGURATION_WARNING", {
-        operation: "auth.config",
-        reason: "VERCEL_URL is not a valid hostname"
-      });
-    }
-  }
-  return [...origins];
+function toAuthUser(row: typeof users.$inferSelect): AuthUser {
+  return {
+    id: row.id,
+    name: row.name,
+    email: row.email,
+    emailVerified: row.emailVerified,
+    image: row.image,
+    platformRole: row.platformRole,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt
+  };
+}
+
+function toAuthSession(row: typeof sessions.$inferSelect): AuthSession {
+  return {
+    id: row.id,
+    userId: row.userId,
+    expiresAt: row.expiresAt,
+    ipAddress: row.ipAddress,
+    userAgent: row.userAgent,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt
+  };
 }
 
 async function sendAccountEmailSafely(
@@ -72,7 +136,6 @@ async function sendAccountEmailSafely(
   try {
     await sendAccountEmail(input);
   } catch (error) {
-    // Preserve the provider-side reference ID so one failure traces to one ID.
     const causeAppError = isAppError(error) ? error : undefined;
     const appError = new AppError(ERROR_CODES.EMAIL_DELIVERY_ERROR, PUBLIC_MESSAGES.EMAIL_DELIVERY_ERROR, {
       operation,
@@ -91,80 +154,526 @@ async function sendAccountEmailSafely(
   }
 }
 
-export type SeoFlowDatabase = NodePgDatabase<typeof schema>;
-
 /** Factory used by the application singleton and by integration tests. */
 export function createSeoFlowAuth(database: SeoFlowDatabase) {
-  const secret = resolveSecret();
-  const appUrl = resolveAppUrl();
-  const googleEnabled = Boolean(process.env.GOOGLE_CLIENT_ID?.trim() && process.env.GOOGLE_CLIENT_SECRET?.trim());
+  async function createSessionForUser(
+    userId: string,
+    meta?: { ipAddress?: string | null; userAgent?: string | null }
+  ): Promise<{ session: AuthSession; sessionToken: string }> {
+    const rawToken = generateOpaqueToken();
+    const tokenHash = hashToken(rawToken);
+    const now = new Date();
+    const expiresAt = new Date(now.getTime() + SESSION_TTL_MS);
 
-  return betterAuth({
-    appName: "SEOFlow",
-    baseURL: appUrl,
-    secret,
-    trustedOrigins: resolveTrustedOrigins(appUrl),
-    database: drizzleAdapter(database, {
-      provider: "pg",
-      schema: { user: users, session: sessions, account: accounts, verification: verifications }
-    }),
-    emailAndPassword: {
-      enabled: true,
-      requireEmailVerification: true,
-      sendResetPassword: async ({ user, url }) => {
-        await sendAccountEmailSafely(
-          { to: user.email, subject: "Reset your SEOFlow password", url, action: "reset" },
-          "auth.password-reset-email"
-        );
-      }
+    const [created] = await database
+      .insert(sessions)
+      .values({
+        id: randomUUID(),
+        token: tokenHash,
+        userId,
+        expiresAt,
+        ipAddress: meta?.ipAddress ?? null,
+        userAgent: meta?.userAgent ?? null,
+        createdAt: now,
+        updatedAt: now
+      })
+      .returning();
+
+    return { session: toAuthSession(created), sessionToken: rawToken };
+  }
+
+  async function issueVerificationToken(userId: string, prefix: "verify" | "reset", ttlMs: number): Promise<string> {
+    const identifier = `${prefix}:${userId}`;
+    const rawToken = generateOpaqueToken();
+    const tokenHash = hashToken(rawToken);
+    const now = new Date();
+    const expiresAt = new Date(now.getTime() + ttlMs);
+
+    await database.transaction(async (tx) => {
+      await tx.delete(verifications).where(eq(verifications.identifier, identifier));
+      await tx.insert(verifications).values({
+        id: randomUUID(),
+        identifier,
+        value: tokenHash,
+        expiresAt,
+        createdAt: now,
+        updatedAt: now
+      });
+    });
+
+    return rawToken;
+  }
+
+  return {
+    isGoogleEnabled(): boolean {
+      return Boolean(process.env.GOOGLE_CLIENT_ID?.trim() && process.env.GOOGLE_CLIENT_SECRET?.trim());
     },
-    emailVerification: {
-      sendOnSignUp: true,
-      autoSignInAfterVerification: true,
-      sendVerificationEmail: async ({ user, url }) => {
-        await sendAccountEmailSafely(
-          { to: user.email, subject: "Verify your SEOFlow email", url, action: "verify" },
-          "auth.verification-email"
-        );
+
+    async getSession(input: { headers: Headers }): Promise<SessionData | null> {
+      const rawToken = parseCookie(input.headers.get("cookie"), SESSION_COOKIE_NAME);
+      if (!rawToken) return null;
+
+      const tokenHash = hashToken(rawToken);
+      const [row] = await database
+        .select({ session: sessions, user: users })
+        .from(sessions)
+        .innerJoin(users, eq(users.id, sessions.userId))
+        .where(eq(sessions.token, tokenHash))
+        .limit(1);
+
+      if (!row) return null;
+
+      const now = new Date();
+      if (row.session.expiresAt <= now) {
+        await database.delete(sessions).where(eq(sessions.id, row.session.id)).catch(() => undefined);
+        return null;
       }
+
+      const remainingMs = row.session.expiresAt.getTime() - now.getTime();
+      let activeSession = row.session;
+      if (remainingMs < SESSION_REFRESH_THRESHOLD_MS) {
+        const nextExpiry = new Date(now.getTime() + SESSION_TTL_MS);
+        const [updated] = await database
+          .update(sessions)
+          .set({ expiresAt: nextExpiry, updatedAt: now })
+          .where(eq(sessions.id, row.session.id))
+          .returning()
+          .catch(() => [row.session]);
+        if (updated) activeSession = updated;
+      }
+
+      return {
+        user: toAuthUser(row.user),
+        session: toAuthSession(activeSession)
+      };
     },
-    socialProviders: googleEnabled
-      ? {
-          google: {
-            clientId: process.env.GOOGLE_CLIENT_ID!.trim(),
-            clientSecret: process.env.GOOGLE_CLIENT_SECRET!.trim()
-          }
+
+    async signUpEmail(input: {
+      name: string;
+      email: string;
+      password: string;
+      callbackURL?: string;
+      ipAddress?: string | null;
+      userAgent?: string | null;
+    }): Promise<{
+      user: { id: string; name: string; email: string; emailVerified: boolean } | null;
+      requiresEmailVerification: boolean;
+      sessionToken: string | null;
+    }> {
+      const parsed = signUpSchema.safeParse(input);
+      if (!parsed.success) {
+        throw new AuthError(400, "VALIDATION_ERROR", parsed.error.issues[0]?.message ?? "Please check your registration details.");
+      }
+
+      const name = parsed.data.name;
+      const email = parsed.data.email.toLowerCase();
+      const password = parsed.data.password;
+      const requireVerification = isEmailVerificationRequired();
+
+      const [existing] = await database
+        .select({ id: users.id })
+        .from(users)
+        .where(eq(users.email, email))
+        .limit(1);
+
+      if (existing) {
+        // Equalize timing and avoid leaking whether an email is already registered.
+        await verifyDummyPassword(password);
+        return { user: null, requiresEmailVerification: requireVerification, sessionToken: null };
+      }
+
+      const passwordHash = await hashPassword(password);
+      const userId = randomUUID();
+      const now = new Date();
+
+      const createdUser = await database.transaction(async (tx) => {
+        const [insertedUser] = await tx
+          .insert(users)
+          .values({
+            id: userId,
+            name,
+            email,
+            emailVerified: !requireVerification,
+            createdAt: now,
+            updatedAt: now
+          })
+          .returning();
+
+        await tx.insert(accounts).values({
+          id: randomUUID(),
+          accountId: userId,
+          providerId: "credential",
+          userId,
+          password: passwordHash,
+          createdAt: now,
+          updatedAt: now
+        });
+
+        return insertedUser;
+      });
+
+      if (requireVerification) {
+        const rawToken = await issueVerificationToken(userId, "verify", EMAIL_VERIFY_TTL_MS);
+        const appUrl = resolveAppUrl();
+        const safeCallback = sanitizeCallbackUrl(parsed.data.callbackURL, "/dashboard");
+        const verifyUrl = `${appUrl}/api/auth/verify-email?token=${encodeURIComponent(rawToken)}&callbackURL=${encodeURIComponent(safeCallback)}`;
+
+        try {
+          await sendAccountEmailSafely(
+            { to: email, subject: "Verify your SEOFlow email", url: verifyUrl, action: "verify" },
+            "auth.verification-email"
+          );
+        } catch (error) {
+          // Clean up unverified user so the visitor can retry once mail delivery recovers.
+          await database.delete(verifications).where(eq(verifications.identifier, `verify:${userId}`)).catch(() => undefined);
+          await database.delete(users).where(eq(users.id, userId)).catch(() => undefined);
+          throw error;
         }
-      : {},
-    advanced: {
-      useSecureCookies: isProduction,
-      defaultCookieAttributes: {
-        sameSite: "lax",
-        httpOnly: true,
-        secure: isProduction
+
+        return {
+          user: {
+            id: createdUser.id,
+            name: createdUser.name,
+            email: createdUser.email,
+            emailVerified: createdUser.emailVerified
+          },
+          requiresEmailVerification: true,
+          sessionToken: null
+        };
       }
+
+      const { sessionToken } = await createSessionForUser(userId, {
+        ipAddress: input.ipAddress,
+        userAgent: input.userAgent
+      });
+
+      return {
+        user: {
+          id: createdUser.id,
+          name: createdUser.name,
+          email: createdUser.email,
+          emailVerified: createdUser.emailVerified
+        },
+        requiresEmailVerification: false,
+        sessionToken
+      };
     },
-    // Unexpected (non-APIError) failures — for example a database outage —
-    // are rethrown so the HTTP handler can classify them and return a stable
-    // reference ID. Expected API errors keep Better Auth's normal responses.
-    onAPIError: {
-      throw: true
-    },
-    logger: {
-      level: isProduction ? "warn" : "debug",
-      log: (level, message, ...args) => {
-        const target = logger.child({ component: "better-auth" });
-        const fields: Record<string, unknown> = { detail: redactString(message) };
-        const sanitizedArgs = args.length > 0 ? args.map((arg) =>
-          typeof arg === "string" ? redactString(arg) : arg
-        ) : [];
-        if (sanitizedArgs.length > 0) fields.args = sanitizedArgs;
-        if (level === "error") target.error("BETTER_AUTH_ERROR", fields);
-        else if (level === "warn") target.warn("BETTER_AUTH_WARN", fields);
-        else target.debug("BETTER_AUTH_DEBUG", fields);
+
+    async verifyEmail(input: {
+      token: string;
+      ipAddress?: string | null;
+      userAgent?: string | null;
+    }): Promise<{ status: true; user: AuthUser; session: AuthSession; sessionToken: string }> {
+      const token = input.token?.trim();
+      if (!token || token.length < 16 || token.length > 256) {
+        throw new AuthError(400, "INVALID_OR_EXPIRED_TOKEN", "This verification link is invalid or has expired.");
       }
+
+      const tokenHash = hashToken(token);
+      const [record] = await database
+        .select()
+        .from(verifications)
+        .where(eq(verifications.value, tokenHash))
+        .limit(1);
+
+      if (!record || !record.identifier.startsWith("verify:") || record.expiresAt <= new Date()) {
+        if (record) {
+          await database.delete(verifications).where(eq(verifications.id, record.id)).catch(() => undefined);
+        }
+        throw new AuthError(400, "INVALID_OR_EXPIRED_TOKEN", "This verification link is invalid or has expired.");
+      }
+
+      const userId = record.identifier.slice("verify:".length);
+      const now = new Date();
+
+      const updatedUser = await database.transaction(async (tx) => {
+        const [user] = await tx
+          .update(users)
+          .set({ emailVerified: true, updatedAt: now })
+          .where(eq(users.id, userId))
+          .returning();
+
+        await tx.delete(verifications).where(eq(verifications.identifier, record.identifier));
+        return user;
+      });
+
+      if (!updatedUser) {
+        throw new AuthError(400, "INVALID_OR_EXPIRED_TOKEN", "This verification link is invalid or has expired.");
+      }
+
+      const { session, sessionToken } = await createSessionForUser(updatedUser.id, {
+        ipAddress: input.ipAddress,
+        userAgent: input.userAgent
+      });
+
+      return { status: true, user: toAuthUser(updatedUser), session, sessionToken };
+    },
+
+    async resendVerificationEmail(input: { email: string; callbackURL?: string }): Promise<{ status: true }> {
+      const parsed = emailOnlySchema.safeParse(input);
+      if (!parsed.success) {
+        throw new AuthError(400, "VALIDATION_ERROR", parsed.error.issues[0]?.message ?? "Please enter a valid email address.");
+      }
+
+      const email = parsed.data.email.toLowerCase();
+      const [user] = await database.select().from(users).where(eq(users.email, email)).limit(1);
+      if (!user || user.emailVerified) {
+        return { status: true };
+      }
+
+      const rawToken = await issueVerificationToken(user.id, "verify", EMAIL_VERIFY_TTL_MS);
+      const appUrl = resolveAppUrl();
+      const safeCallback = sanitizeCallbackUrl(parsed.data.callbackURL, "/dashboard");
+      const verifyUrl = `${appUrl}/api/auth/verify-email?token=${encodeURIComponent(rawToken)}&callbackURL=${encodeURIComponent(safeCallback)}`;
+
+      await sendAccountEmailSafely(
+        { to: user.email, subject: "Verify your SEOFlow email", url: verifyUrl, action: "verify" },
+        "auth.verification-email"
+      );
+
+      return { status: true };
+    },
+
+    async signInEmail(input: {
+      email: string;
+      password: string;
+      ipAddress?: string | null;
+      userAgent?: string | null;
+    }): Promise<{ user: AuthUser; session: AuthSession; sessionToken: string }> {
+      const parsed = signInSchema.safeParse(input);
+      if (!parsed.success) {
+        throw new AuthError(400, "VALIDATION_ERROR", parsed.error.issues[0]?.message ?? "Please enter your email and password.");
+      }
+
+      const email = parsed.data.email.toLowerCase();
+      const password = parsed.data.password;
+
+      const [row] = await database
+        .select({ user: users, account: accounts })
+        .from(users)
+        .leftJoin(accounts, and(eq(accounts.userId, users.id), eq(accounts.providerId, "credential")))
+        .where(eq(users.email, email))
+        .limit(1);
+
+      if (!row || !row.account?.password) {
+        await verifyDummyPassword(password);
+        throw new AuthError(401, "INVALID_EMAIL_OR_PASSWORD", "Invalid email or password.");
+      }
+
+      const valid = await verifyPassword(password, row.account.password);
+      if (!valid) {
+        throw new AuthError(401, "INVALID_EMAIL_OR_PASSWORD", "Invalid email or password.");
+      }
+
+      if (isEmailVerificationRequired() && !row.user.emailVerified) {
+        throw new AuthError(
+          403,
+          "EMAIL_NOT_VERIFIED",
+          "Please verify your email address before signing in. Check your inbox for the verification link."
+        );
+      }
+
+      const { session, sessionToken } = await createSessionForUser(row.user.id, {
+        ipAddress: input.ipAddress,
+        userAgent: input.userAgent
+      });
+
+      return {
+        user: toAuthUser(row.user),
+        session,
+        sessionToken
+      };
+    },
+
+    async signOut(input: { headers: Headers }): Promise<{ status: true }> {
+      const rawToken = parseCookie(input.headers.get("cookie"), SESSION_COOKIE_NAME);
+      if (rawToken) {
+        const tokenHash = hashToken(rawToken);
+        await database.delete(sessions).where(eq(sessions.token, tokenHash));
+      }
+      return { status: true };
+    },
+
+    async requestPasswordReset(input: { email: string; redirectTo?: string }): Promise<{ status: true }> {
+      const parsed = emailOnlySchema.safeParse(input);
+      if (!parsed.success) {
+        throw new AuthError(400, "VALIDATION_ERROR", parsed.error.issues[0]?.message ?? "Please enter a valid email address.");
+      }
+
+      const email = parsed.data.email.toLowerCase();
+      const [user] = await database.select().from(users).where(eq(users.email, email)).limit(1);
+      if (!user) {
+        // Enumeration-safe no-op.
+        return { status: true };
+      }
+
+      const rawToken = await issueVerificationToken(user.id, "reset", PASSWORD_RESET_TTL_MS);
+      const appUrl = resolveAppUrl();
+      const safeRedirect = sanitizeCallbackUrl(parsed.data.redirectTo, "/reset-password");
+      const separator = safeRedirect.includes("?") ? "&" : "?";
+      const resetUrl = `${appUrl}${safeRedirect}${separator}token=${encodeURIComponent(rawToken)}`;
+
+      await sendAccountEmailSafely(
+        { to: user.email, subject: "Reset your SEOFlow password", url: resetUrl, action: "reset" },
+        "auth.password-reset-email"
+      );
+
+      return { status: true };
+    },
+
+    async resetPassword(input: { token: string; newPassword: string }): Promise<{ status: true }> {
+      const parsed = resetPasswordSchema.safeParse(input);
+      if (!parsed.success) {
+        throw new AuthError(400, "VALIDATION_ERROR", parsed.error.issues[0]?.message ?? "Please provide a valid password and reset link.");
+      }
+
+      const tokenHash = hashToken(parsed.data.token);
+      const [record] = await database
+        .select()
+        .from(verifications)
+        .where(eq(verifications.value, tokenHash))
+        .limit(1);
+
+      if (!record || !record.identifier.startsWith("reset:") || record.expiresAt <= new Date()) {
+        if (record) {
+          await database.delete(verifications).where(eq(verifications.id, record.id)).catch(() => undefined);
+        }
+        throw new AuthError(400, "INVALID_OR_EXPIRED_TOKEN", "This password reset link is invalid or has expired. Please request a new one.");
+      }
+
+      const userId = record.identifier.slice("reset:".length);
+      const passwordHash = await hashPassword(parsed.data.newPassword);
+      const now = new Date();
+
+      await database.transaction(async (tx) => {
+        const [existingCredential] = await tx
+          .select({ id: accounts.id })
+          .from(accounts)
+          .where(and(eq(accounts.userId, userId), eq(accounts.providerId, "credential")))
+          .limit(1);
+
+        if (existingCredential) {
+          await tx
+            .update(accounts)
+            .set({ password: passwordHash, updatedAt: now })
+            .where(eq(accounts.id, existingCredential.id));
+        } else {
+          await tx.insert(accounts).values({
+            id: randomUUID(),
+            accountId: userId,
+            providerId: "credential",
+            userId,
+            password: passwordHash,
+            createdAt: now,
+            updatedAt: now
+          });
+        }
+
+        await tx.update(users).set({ emailVerified: true, updatedAt: now }).where(eq(users.id, userId));
+        await tx.delete(verifications).where(eq(verifications.identifier, record.identifier));
+        // Revoke existing sessions after a password change.
+        await tx.delete(sessions).where(eq(sessions.userId, userId));
+      });
+
+      return { status: true };
+    },
+
+    async signInOrCreateGoogleUser(input: {
+      googleSub: string;
+      email: string;
+      name: string;
+      image?: string | null;
+      ipAddress?: string | null;
+      userAgent?: string | null;
+    }): Promise<{ user: AuthUser; session: AuthSession; sessionToken: string }> {
+      const email = input.email.trim().toLowerCase();
+      const displayName = input.name.trim() || email.split("@")[0] || "SEOFlow User";
+      const now = new Date();
+
+      const resolvedUser = await database.transaction(async (tx) => {
+        const [linkedAccount] = await tx
+          .select({ user: users })
+          .from(accounts)
+          .innerJoin(users, eq(users.id, accounts.userId))
+          .where(and(eq(accounts.providerId, "google"), eq(accounts.accountId, input.googleSub)))
+          .limit(1);
+
+        if (linkedAccount) {
+          return linkedAccount.user;
+        }
+
+        const [existingUser] = await tx
+          .select()
+          .from(users)
+          .where(eq(users.email, email))
+          .limit(1);
+
+        if (existingUser) {
+          await tx
+            .insert(accounts)
+            .values({
+              id: randomUUID(),
+              accountId: input.googleSub,
+              providerId: "google",
+              userId: existingUser.id,
+              createdAt: now,
+              updatedAt: now
+            })
+            .onConflictDoNothing();
+
+          if (!existingUser.emailVerified || (!existingUser.image && input.image)) {
+            const [updated] = await tx
+              .update(users)
+              .set({
+                emailVerified: true,
+                image: existingUser.image ?? input.image ?? null,
+                updatedAt: now
+              })
+              .where(eq(users.id, existingUser.id))
+              .returning();
+            return updated ?? existingUser;
+          }
+          return existingUser;
+        }
+
+        const userId = randomUUID();
+        const [insertedUser] = await tx
+          .insert(users)
+          .values({
+            id: userId,
+            name: displayName,
+            email,
+            emailVerified: true,
+            image: input.image ?? null,
+            createdAt: now,
+            updatedAt: now
+          })
+          .returning();
+
+        await tx.insert(accounts).values({
+          id: randomUUID(),
+          accountId: input.googleSub,
+          providerId: "google",
+          userId,
+          createdAt: now,
+          updatedAt: now
+        });
+
+        return insertedUser;
+      });
+
+      const { session, sessionToken } = await createSessionForUser(resolvedUser.id, {
+        ipAddress: input.ipAddress,
+        userAgent: input.userAgent
+      });
+
+      return {
+        user: toAuthUser(resolvedUser),
+        session,
+        sessionToken
+      };
     }
-  });
+  };
 }
 
 export const auth = createSeoFlowAuth(db);

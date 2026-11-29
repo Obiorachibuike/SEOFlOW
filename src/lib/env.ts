@@ -7,12 +7,13 @@
 
 export const REQUIRED_SERVER_ENV = [
   "DATABASE_URL",
-  "BETTER_AUTH_SECRET",
-  "BETTER_AUTH_URL",
+  "AUTH_SECRET",
   "NEXT_PUBLIC_APP_URL"
 ] as const;
 
 export const OPTIONAL_SERVER_ENV = [
+  "SESSION_SECRET",
+  "REQUIRE_EMAIL_VERIFICATION",
   "SECRETS_ENCRYPTION_KEY",
   "SMTP_HOST",
   "SMTP_USER",
@@ -22,21 +23,7 @@ export const OPTIONAL_SERVER_ENV = [
   "HEALTH_DIAGNOSTICS_KEY",
   "DATABASE_SSL",
   "DATABASE_CA_CERT",
-  "LOG_LEVEL",
-  // AWS (Vercel integration or static fallback)
-  "AWS_REGION",
-  "AWS_ROLE_ARN",
-  "AWS_ACCOUNT_ID",
-  "AWS_RESOURCE_ARN",
-  "S3_BUCKET_NAME",
-  "S3_BUCKET",
-  "S3_REGION",
-  "S3_ENDPOINT",
-  "S3_ACCESS_KEY_ID",
-  "EMAIL_PROVIDER",
-  "SES_FROM_EMAIL",
-  "AWS_CLOUDWATCH_METRICS",
-  "AWS_CLOUDWATCH_NAMESPACE"
+  "LOG_LEVEL"
 ] as const;
 
 export type EnvPresence = Record<string, boolean>;

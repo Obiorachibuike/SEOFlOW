@@ -11,7 +11,7 @@ export const dynamic = "force-dynamic";
  * callers presenting the HEALTH_DIAGNOSTICS_KEY bearer token.
  *
  * Reports: environment-variable presence (booleans only), real query latency,
- * Better Auth table/column availability, and pool occupancy. No hosts,
+ * authentication table/column availability, and pool occupancy. No hosts,
  * credentials, URLs or stack traces are disclosed.
  */
 export async function GET(request: Request) {

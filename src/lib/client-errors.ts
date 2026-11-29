@@ -1,8 +1,8 @@
 /**
  * Client-side helpers for rendering authentication errors safely.
  *
- * Better Auth's client returns `error` objects shaped like
- * `{ code, message, referenceId?, status, statusText }` for HTTP failures,
+ * The auth client returns `error` objects shaped like
+ * `{ code, message, referenceId?, status }` for HTTP failures,
  * or throws for network/timeout failures. This module converts any of those
  * into a safe, user-facing message — never leaking stack traces, SQL or
  * connection details — and preserves a reference ID when the server issued

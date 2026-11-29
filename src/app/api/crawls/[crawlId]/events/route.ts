@@ -10,7 +10,7 @@ export const runtime = "nodejs";
 
 export async function GET(request: Request, context: { params: Promise<{ crawlId: string }> }) {
   try {
-    const session = await auth.api.getSession({ headers: request.headers });
+    const session = await auth.getSession({ headers: request.headers });
     if (!session) throw new HttpError(401, "Sign in to continue.", "UNAUTHENTICATED");
     const { crawlId } = await context.params;
     const [row] = await db.select({ crawl: crawlJobs, report: auditReports })

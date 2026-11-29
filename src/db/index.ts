@@ -29,7 +29,7 @@ import {
 export const REQUIRED_AUTH_TABLES = ["user", "session", "account", "verification"] as const;
 export type RequiredAuthTable = (typeof REQUIRED_AUTH_TABLES)[number];
 
-/** Columns that must exist for Better Auth to function correctly. */
+/** Columns that must exist for authentication to function correctly. */
 export const REQUIRED_AUTH_COLUMNS: Record<RequiredAuthTable, string[]> = {
   user: ["id", "name", "email", "email_verified", "platform_role", "created_at", "updated_at"],
   session: ["id", "expires_at", "token", "user_id", "created_at", "updated_at"],
@@ -314,7 +314,7 @@ export type AuthSchemaResult =
       referenceId: string;
     };
 
-/** Verifies that the Better Auth tables and critical columns exist. */
+/** Verifies that the authentication tables and critical columns exist. */
 export async function checkAuthSchema(): Promise<AuthSchemaResult> {
   try {
     const client = getPool();

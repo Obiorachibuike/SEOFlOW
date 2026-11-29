@@ -43,8 +43,8 @@ export async function requireDiagnosticsAccess(request: Request): Promise<Diagno
   }
 
   try {
-    const session = await auth.api.getSession({ headers: request.headers });
-    const role = (session?.user as { platformRole?: string } | undefined)?.platformRole;
+    const session = await auth.getSession({ headers: request.headers });
+    const role = session?.user.platformRole;
     if (session && role === "super_admin") {
       return { ok: true, via: "session" };
     }
