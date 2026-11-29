@@ -76,7 +76,34 @@ describe("login mode", () => {
     expect(replace).not.toHaveBeenCalled();
   });
 
-  it("shows the reference ID when the server returns our structured 500 payload", async () => {
+  it("renders the structured 503 payload with title, message, action, code and reference ID", async () => {
+    signInEmail.mockResolvedValue({
+      data: null,
+      error: {
+        code: "DATABASE_TABLE_MISSING",
+        message: "A required database table is missing. The database migrations may not have been applied.",
+        category: "database",
+        referenceId: REFERENCE_ID,
+        retryable: false,
+        action: "Contact the application administrator to verify that database migrations have been applied.",
+        status: 500
+      }
+    });
+    render(<AuthForm mode="login" />);
+    fillSigninForm();
+    submitForm();
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("Database setup is incomplete");
+    expect(alert.textContent).toMatch(/migrations may not have been applied/i);
+    expect(alert.textContent).toMatch(/administrator/i);
+    expect(alert.textContent).toContain("DATABASE_TABLE_MISSING");
+    expect(alert.textContent).toContain(REFERENCE_ID);
+    expect(alert.getAttribute("data-error-code")).toBe("DATABASE_TABLE_MISSING");
+    expect(alert.getAttribute("data-error-category")).toBe("database");
+  });
+
+  it("shows the reference ID when the server returns a legacy flat 500 payload", async () => {
     signInEmail.mockResolvedValue({
       data: null,
       error: { code: "DATABASE_CONNECTION_ERROR", message: "The authentication service is unavailable right now. Please try again shortly.", referenceId: REFERENCE_ID, status: 503 }
@@ -86,6 +113,22 @@ describe("login mode", () => {
     submitForm();
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toContain(REFERENCE_ID);
+  });
+
+  it("never renders SQL or connection details from an error that carries them", async () => {
+    signInEmail.mockResolvedValue({
+      data: null,
+      error: {
+        code: "DATABASE_QUERY_ERROR",
+        message: 'relation "user" does not exist (postgres://u:p@db:5432/seoflow)',
+        status: 500
+      }
+    });
+    render(<AuthForm mode="login" />);
+    fillSigninForm();
+    submitForm();
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).not.toMatch(/relation|postgres|does not exist|u:p/i);
   });
 
   it("never renders raw backend internals from a 5xx failure", async () => {
@@ -166,6 +209,57 @@ describe("signup mode", () => {
     fillSigninForm();
     submitForm();
     expect((await screen.findByRole("alert")).textContent).toMatch(REFERENCE_ID);
+  });
+
+  it("explains an invalid verification state as an email problem, not a password problem", async () => {
+    signInEmail.mockResolvedValue({
+      data: null,
+      error: {
+        code: "EMAIL_NOT_VERIFIED",
+        message: "Your email address has not been verified. Check your inbox for the verification link.",
+        referenceId: REFERENCE_ID,
+        status: 403
+      }
+    });
+    render(<AuthForm mode="login" />);
+    fillSigninForm();
+    submitForm();
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toMatch(/email address not verified/i);
+    expect(alert.textContent).toMatch(/verification link/i);
+  });
+
+  it("marks the failing field invalid for local validation errors", async () => {
+    render(<AuthForm mode="login" />);
+    fillSigninForm({ email: "not-an-email" });
+    submitForm();
+    await screen.findByRole("alert");
+    const emailInput = screen.getByLabelText(/email/i);
+    expect(emailInput.getAttribute("aria-invalid")).toBe("true");
+    expect(emailInput.getAttribute("aria-describedby")).toBe("auth-form-error");
+    expect(screen.getByLabelText(/password/i).getAttribute("aria-invalid")).toBe("false");
+  });
+
+  it("shows an administrator-guidance action for configuration failures", async () => {
+    signInEmail.mockResolvedValue({
+      data: null,
+      error: {
+        code: "AUTH_SECRET_MISSING",
+        message: "The authentication signing key is missing. An administrator must configure the required authentication environment variable.",
+        category: "configuration",
+        referenceId: REFERENCE_ID,
+        retryable: false,
+        status: 500
+      }
+    });
+    render(<AuthForm mode="login" />);
+    fillSigninForm();
+    submitForm();
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toMatch(/administrator/i);
+    // The user is told not to reset their password — this is a server problem.
+    expect(alert.textContent).toMatch(/do not reset your password/i);
+    expect(alert.textContent).not.toMatch(/check your credentials/i);
   });
 });
 

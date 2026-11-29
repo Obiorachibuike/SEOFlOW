@@ -8,13 +8,52 @@
 export type AuthClientError = {
   code?: string;
   message: string;
+  category?: string;
   referenceId?: string;
+  retryable?: boolean;
+  action?: string;
+  severity?: string;
   status: number;
 };
 
 export type AuthClientResult<T> =
   | { data: T; error: null }
   | { data: null; error: AuthClientError };
+
+/**
+ * Normalize an error response body.
+ *
+ * Accepts both the current structured contract
+ *   { success: false, error: { code, message, category, referenceId, action, … } }
+ * and the legacy flat shape { code, message, referenceId, retryable }.
+ * Never invents a message from a raw backend field: the caller falls back to a
+ * safe local string when no safe message is present.
+ */
+export function parseAuthErrorPayload(payload: Record<string, unknown> | null, status: number): AuthClientError {
+  const nested =
+    payload && typeof payload.error === "object" && payload.error !== null
+      ? (payload.error as Record<string, unknown>)
+      : payload;
+
+  const nestedErrorString = payload && typeof payload.error === "string" ? payload.error : undefined;
+
+  const stringField = (key: string): string | undefined =>
+    typeof nested?.[key] === "string" ? (nested[key] as string) : undefined;
+
+  const message =
+    stringField("message") ?? nestedErrorString ?? (typeof payload?.message === "string" ? payload.message : undefined);
+
+  return {
+    ...(stringField("code") ? { code: stringField("code") } : {}),
+    message: message ?? "Authentication request failed.",
+    ...(stringField("category") ? { category: stringField("category") } : {}),
+    ...(stringField("referenceId") ? { referenceId: stringField("referenceId") } : {}),
+    ...(typeof nested?.retryable === "boolean" ? { retryable: nested.retryable } : {}),
+    ...(stringField("action") ? { action: stringField("action") } : {}),
+    ...(stringField("severity") ? { severity: stringField("severity") } : {}),
+    status
+  };
+}
 
 async function postAuth<T>(path: string, body?: Record<string, unknown>): Promise<AuthClientResult<T>> {
   const response = await fetch(path, {
@@ -32,20 +71,7 @@ async function postAuth<T>(path: string, body?: Record<string, unknown>): Promis
   }
 
   if (!response.ok) {
-    return {
-      data: null,
-      error: {
-        code: typeof payload?.code === "string" ? payload.code : undefined,
-        message:
-          typeof payload?.message === "string"
-            ? payload.message
-            : typeof payload?.error === "string"
-              ? payload.error
-              : "Authentication request failed.",
-        referenceId: typeof payload?.referenceId === "string" ? payload.referenceId : undefined,
-        status: response.status
-      }
-    };
+    return { data: null, error: parseAuthErrorPayload(payload, response.status) };
   }
 
   return { data: (payload ?? {}) as T, error: null };
@@ -102,15 +128,7 @@ export const authClient = {
     });
     const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
     if (!response.ok) {
-      return {
-        data: null,
-        error: {
-          code: typeof payload?.code === "string" ? payload.code : undefined,
-          message: typeof payload?.message === "string" ? payload.message : "Could not check session.",
-          referenceId: typeof payload?.referenceId === "string" ? payload.referenceId : undefined,
-          status: response.status
-        }
-      };
+      return { data: null, error: parseAuthErrorPayload(payload, response.status) };
     }
     return { data: payload, error: null };
   },

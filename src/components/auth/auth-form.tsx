@@ -16,17 +16,20 @@ import {
   AUTH_REQUEST_TIMEOUT_MS,
   EMAIL_PATTERN,
   describeAuthError,
+  fieldValidationError,
   isTimeoutError,
   withTimeout,
+  type ClientAuthError,
 } from "@/lib/client-errors";
+import { AuthErrorBanner } from "./auth-error-banner";
 
 type AuthFormProps = {
   mode: "login" | "signup";
 };
 
-type AuthErrorState = {
-  message: string;
-  referenceId?: string;
+type AuthErrorState = ClientAuthError & {
+  /** Name of the input to highlight, when the failure is field-specific. */
+  field?: string;
 };
 
 export function AuthForm({ mode }: AuthFormProps) {
@@ -59,22 +62,22 @@ export function AuthForm({ mode }: AuthFormProps) {
       const normalizedEmail = email.trim().toLowerCase();
 
       if (!EMAIL_PATTERN.test(normalizedEmail)) {
-        setError({ message: "Please enter a valid email address." });
+        setError({ ...fieldValidationError("Please enter a valid email address.", "email"), field: "email" });
         return;
       }
 
       if (!password) {
-        setError({ message: "Please enter your password." });
+        setError({ ...fieldValidationError("Please enter your password.", "password"), field: "password" });
         return;
       }
 
       if (isSignup && name.length < 2) {
-        setError({ message: "Your name must contain at least 2 characters." });
+        setError({ ...fieldValidationError("Your name must contain at least 2 characters.", "name"), field: "name" });
         return;
       }
 
       if (password.length < (isSignup ? 8 : 1)) {
-        setError({ message: "Your password must contain at least 8 characters." });
+        setError({ ...fieldValidationError("Your password must contain at least 8 characters.", "password"), field: "password" });
         return;
       }
 
@@ -133,13 +136,17 @@ export function AuthForm({ mode }: AuthFormProps) {
     } catch (err) {
       if (isTimeoutError(err)) {
         setError({
-          message:
-            "The request timed out. The service may be busy — please try again shortly.",
+          title: "The request timed out",
+          message: "The service may be busy. Please try again shortly.",
+          action: "Wait a few seconds and submit the form again.",
+          retryable: true,
         });
       } else {
         setError({
-          message:
-            "We couldn't reach the authentication service. Please check your connection and try again.",
+          title: "Can't reach SEOFlow",
+          message: "We couldn't reach the authentication service. Please check your connection and try again.",
+          action: "Check your internet connection, then retry.",
+          retryable: true,
         });
       }
     } finally {
@@ -167,7 +174,8 @@ export function AuthForm({ mode }: AuthFormProps) {
         setError(
           describeAuthError(
             result.error,
-            "Google sign-in is unavailable right now. Please try again shortly."
+            "Google sign-in is unavailable right now. Please try again shortly.",
+            { title: "Google sign-in failed" }
           )
         );
         setLoading(false);
@@ -175,11 +183,19 @@ export function AuthForm({ mode }: AuthFormProps) {
       // Successful social sign-in normally redirects the browser, so the
       // loading state intentionally persists until navigation happens.
     } catch (err) {
-      setError({
-        message: isTimeoutError(err)
-          ? "The request timed out. Please try again shortly."
-          : "We couldn't reach Google sign-in. Please check your connection and try again.",
-      });
+      setError(
+        isTimeoutError(err)
+          ? {
+              title: "The request timed out",
+              message: "The request timed out. Please try again shortly.",
+              retryable: true,
+            }
+          : {
+              title: "Can't reach Google sign-in",
+              message: "We couldn't reach Google sign-in. Please check your connection and try again.",
+              retryable: true,
+            }
+      );
       setLoading(false);
     }
   }
@@ -265,7 +281,11 @@ export function AuthForm({ mode }: AuthFormProps) {
                   minLength={2}
                   maxLength={100}
                   disabled={loading}
-                  className="field mt-2 w-full disabled:opacity-60"
+                  aria-invalid={error?.field === "name"}
+                  aria-describedby={error?.field === "name" ? "auth-form-error" : undefined}
+                  className={`field mt-2 w-full disabled:opacity-60 ${
+                    error?.field === "name" ? "border-red-500/60" : ""
+                  }`}
                   placeholder="Alex Morgan"
                 />
               </label>
@@ -282,7 +302,11 @@ export function AuthForm({ mode }: AuthFormProps) {
                 value={email}
                 onChange={(event) => setEmail(event.target.value)}
                 disabled={loading}
-                className="field mt-2 w-full disabled:opacity-60"
+                aria-invalid={error?.field === "email"}
+                aria-describedby={error?.field === "email" ? "auth-form-error" : undefined}
+                className={`field mt-2 w-full disabled:opacity-60 ${
+                  error?.field === "email" ? "border-red-500/60" : ""
+                }`}
                 placeholder="you@company.com"
               />
             </label>
@@ -300,7 +324,11 @@ export function AuthForm({ mode }: AuthFormProps) {
                 minLength={isSignup ? 8 : 1}
                 maxLength={128}
                 disabled={loading}
-                className="field mt-2 w-full disabled:opacity-60"
+                aria-invalid={error?.field === "password"}
+                aria-describedby={error?.field === "password" ? "auth-form-error" : undefined}
+                className={`field mt-2 w-full disabled:opacity-60 ${
+                  error?.field === "password" ? "border-red-500/60" : ""
+                }`}
                 placeholder={
                   isSignup ? "At least 8 characters" : "Your password"
                 }
@@ -319,23 +347,7 @@ export function AuthForm({ mode }: AuthFormProps) {
             )}
 
             {/* Error feedback */}
-            {error && (
-              <div
-                role="alert"
-                aria-live="assertive"
-                className="rounded-lg border border-red-500/20 bg-red-500/10 px-3 py-2 text-xs leading-5 text-red-300"
-              >
-                <p>{error.message}</p>
-                {error.referenceId && (
-                  <p className="mt-2 border-t border-red-500/20 pt-2 font-mono text-[10px] leading-4 text-red-200/80">
-                    Reference ID: {error.referenceId}
-                    <span className="block text-[9px] text-red-200/60">
-                      Share this reference ID with support so we can find the exact log entry.
-                    </span>
-                  </p>
-                )}
-              </div>
-            )}
+            {error && <div id="auth-form-error"><AuthErrorBanner error={error} /></div>}
 
             {/* Success feedback */}
             {message && (

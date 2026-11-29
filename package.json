@@ -17,6 +17,8 @@
     "test:e2e": "playwright test",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
+    "db:verify": "node scripts/verify-migrations.mjs",
+    "auth:verify-config": "node scripts/verify-auth-config.mjs",
     "db:seed": "tsx src/db/seed.ts",
     "worker": "tsx src/worker/index.ts",
     "worker:dev": "tsx watch src/worker/index.ts"

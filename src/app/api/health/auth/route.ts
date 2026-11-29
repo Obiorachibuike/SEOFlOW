@@ -62,8 +62,30 @@ export async function GET(request: Request) {
             missingTables: authSchema.missingTables,
             missingColumns: authSchema.missingColumns.map((column) => `${column.table}.${column.column}`),
             code: authSchema.code,
-            referenceId: authSchema.referenceId
+            referenceId: authSchema.referenceId,
+            migrationRequired: authSchema.migrationRequired,
+            appliedMigrations: authSchema.appliedMigrations?.length ?? null,
+            action: authSchema.action
           },
+      configuration: {
+        // Presence and validity only — never the values.
+        authSecret: secretConfigured
+          ? secretStrong
+            ? { ok: true }
+            : { ok: false, code: "AUTH_SECRET_INVALID", message: "AUTH_SECRET is shorter than 32 characters." }
+          : { ok: false, code: "AUTH_SECRET_MISSING", message: "AUTH_SECRET (or SESSION_SECRET) is not set." },
+        appUrl: baseUrlValid
+          ? baseUrlHttps
+            ? { ok: true }
+            : { ok: false, code: "AUTH_CONFIGURATION_ERROR", message: "NEXT_PUBLIC_APP_URL must use https in production." }
+          : { ok: false, code: "AUTH_CONFIGURATION_ERROR", message: "NEXT_PUBLIC_APP_URL is missing or not an absolute URL." },
+        googleOAuth: isGoogleOAuthConfigured()
+          ? { ok: true }
+          : { ok: false, code: "GOOGLE_OAUTH_CONFIGURATION_ERROR", message: "GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET are not both set." },
+        email: isSmtpConfigured()
+          ? { ok: true }
+          : { ok: false, code: "EMAIL_DELIVERY_ERROR", message: "SMTP_HOST / SMTP_USER / SMTP_PASSWORD are not all set." }
+      },
       environment: getEnvPresence([
         "DATABASE_URL",
         "AUTH_SECRET",

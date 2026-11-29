@@ -305,14 +305,36 @@ export async function checkDatabaseHealth(timeoutMs = 5_000): Promise<DatabaseHe
 }
 
 export type AuthSchemaResult =
-  | { ok: true }
+  | { ok: true; appliedMigrations?: string[] }
   | {
       ok: false;
       missingTables: string[];
       missingColumns: Array<{ table: string; column: string }>;
       code: ErrorCode;
       referenceId: string;
+      /** True when the failure is a missing relation (migrations never ran). */
+      migrationRequired: boolean;
+      /** Migrations recorded in drizzle.__drizzle_migrations, when readable. */
+      appliedMigrations?: string[];
+      /** Safe operator guidance; never contains SQL, hosts or credentials. */
+      action: string;
     };
+
+/**
+ * Read the migration journal (`drizzle.__drizzle_migrations`) when it exists.
+ * Returns undefined when the table is absent (i.e. `drizzle-kit migrate` has
+ * never run) or unreadable. Counts only — no credentials, no SQL.
+ */
+export async function readAppliedMigrations(): Promise<string[] | undefined> {
+  try {
+    const result = await getPool().query<{ hash: string; created_at: string }>(
+      "SELECT hash, created_at FROM drizzle.__drizzle_migrations ORDER BY created_at"
+    );
+    return result.rows.map((row) => String(row.created_at));
+  } catch {
+    return undefined;
+  }
+}
 
 /** Verifies that the authentication tables and critical columns exist. */
 export async function checkAuthSchema(): Promise<AuthSchemaResult> {
@@ -347,25 +369,49 @@ export async function checkAuthSchema(): Promise<AuthSchemaResult> {
     }
 
     if (missingTables.length > 0 || missingColumns.length > 0) {
-      const error = new AppError(ERROR_CODES.DATABASE_SCHEMA_ERROR, PUBLIC_MESSAGES.DATABASE_SCHEMA_ERROR, {
+      // Distinguish "migrations were never applied" (missing tables) from
+      // "schema is behind this release" (columns only).
+      const code =
+        missingTables.length > 0 ? ERROR_CODES.DATABASE_TABLE_MISSING : ERROR_CODES.DATABASE_COLUMN_MISSING;
+      const appliedMigrations = await readAppliedMigrations();
+      const action =
+        missingTables.length > 0
+          ? "Apply the pending database migrations (npm run db:migrate) before serving authentication traffic."
+          : "Apply the pending database migrations (npm run db:migrate) to add the missing columns.";
+      const error = new AppError(code, PUBLIC_MESSAGES[code], {
         operation: "database.schema",
-        category: "schema",
         retryable: false,
-        details: { missingTables, missingColumns: missingColumns.map((c) => `${c.table}.${c.column}`) }
+        details: {
+          missingTables,
+          missingColumns: missingColumns.map((c) => `${c.table}.${c.column}`),
+          migrationsApplied: appliedMigrations?.length ?? 0
+        }
       });
       logger.error("DATABASE_SCHEMA_CHECK_FAILED", {
         operation: "database.schema",
         code: error.code,
         referenceId: error.referenceId,
         missingTables,
-        missingColumns: missingColumns.map((c) => `${c.table}.${c.column}`)
+        missingColumns: missingColumns.map((c) => `${c.table}.${c.column}`),
+        migrationsApplied: appliedMigrations?.length ?? 0
       });
-      return { ok: false, missingTables, missingColumns, code: error.code, referenceId: error.referenceId };
+      return {
+        ok: false,
+        missingTables,
+        missingColumns,
+        code: error.code,
+        referenceId: error.referenceId,
+        migrationRequired: true,
+        appliedMigrations,
+        action
+      };
     }
 
-    return { ok: true };
+    return { ok: true, appliedMigrations: await readAppliedMigrations() };
   } catch (error) {
     const classified = classifyDatabaseError(error, "database.schema");
+    const migrationRequired =
+      classified.code === ERROR_CODES.DATABASE_TABLE_MISSING || classified.code === ERROR_CODES.DATABASE_SCHEMA_ERROR;
     logger.error("DATABASE_SCHEMA_CHECK_FAILED", {
       operation: "database.schema",
       code: classified.code,
@@ -377,7 +423,9 @@ export async function checkAuthSchema(): Promise<AuthSchemaResult> {
       missingTables: [],
       missingColumns: [],
       code: classified.code,
-      referenceId: classified.referenceId
+      referenceId: classified.referenceId,
+      migrationRequired,
+      action: classified.action
     };
   }
 }
