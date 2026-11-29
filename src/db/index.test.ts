@@ -147,6 +147,14 @@ describe("buildPoolConfig / TLS resolution", () => {
     expect(config.max).toBe(3);
     expect(config.connectionTimeoutMillis).toBe(5000);
     expect(config.allowExitOnIdle).toBe(true);
+    expect(config.options).toBe("-c search_path=public");
+  });
+
+  it("pins the Drizzle connection search path to public and preserves existing PostgreSQL options", async () => {
+    process.env.DATABASE_URL = "postgres://u:p@localhost:5432/db?options=-c%20statement_timeout%3D5000";
+    const { buildPoolConfig } = await importDb();
+    const config = buildPoolConfig(process.env.DATABASE_URL);
+    expect(config.options).toBe("-c statement_timeout=5000 -c search_path=public");
   });
 
   it("validates PG_POOL_MAX and DATABASE_CONNECTION_TIMEOUT_MS overrides", async () => {
@@ -254,6 +262,19 @@ describe("checkAuthSchema", () => {
       expect(result.migrationRequired).toBe(true);
       expect(result.action).toMatch(/db:migrate/);
       expect(result.referenceId).toMatch(/^[0-9a-f-]{36}$/);
+    }
+  });
+
+  it("keeps catalog permission failures separate from missing schema objects", async () => {
+    process.env.DATABASE_URL = "postgres://u:p@localhost:5432/db";
+    MockPool.nextQueryError = Object.assign(new Error("permission denied for schema public"), { code: "42501" });
+    const { checkAuthSchema } = await importDb();
+    const result = await checkAuthSchema();
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.code).toBe("DATABASE_PERMISSION_ERROR");
+      expect(result.migrationRequired).toBe(false);
+      expect(result.missingTables).toEqual([]);
     }
   });
 

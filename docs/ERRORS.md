@@ -133,7 +133,7 @@ Unexpected failures emit exactly one structured JSON line:
  "operation":"auth.signin","code":"DATABASE_TABLE_MISSING","category":"database",
  "severity":"critical","referenceId":"108e9014-…","requestId":"…","method":"POST",
  "path":"/api/auth/sign-in","statusCode":500,"retryable":false,"latencyMs":12,
- "errorName":"Error","errorMessage":"relation \"user\" does not exist","pgCode":"42P01",
+ "errorName":"DrizzleQueryError","errorMessage":"Database operation failed","pgCode":"42P01",
  "details":{"pgCode":"42P01","reason":"undefined_table"}}
 ```
 
@@ -150,14 +150,19 @@ that never creates, alters or deletes data. It verifies:
 - connectivity (`SELECT 1`)
 - presence of `user`, `session`, `account`, `verification`
 - presence of every required column
-- migration journal count vs. the number of migration files on disk
+- actual database/current schema/search path (the application maps to `public`)
+- authentication primary/unique/foreign-key constraints and required indexes
+- migration journal hashes and recorded timestamps against every committed SQL file
 
 ```bash
 DATABASE_URL=postgres://… npm run db:verify   # exit 0 healthy, 1 problems, 2 bad config
 ```
 
-No destructive migration is ever run automatically. `npm run db:migrate`
-(`drizzle-kit migrate`) is additive and must be run deliberately.
+No destructive migration is run automatically. `npm run db:migrate` runs the
+Drizzle migration API with a transaction-scoped PostgreSQL row lock;
+`npm run db:release` applies that same workflow only for a Vercel production
+build. The build stops on migration or post-migration verification failure, so
+Vercel cannot promote code that expects a schema the database has not reached.
 
 `npm run auth:verify-config` (`scripts/verify-auth-config.mjs`) checks the
 authentication environment without reading values: it reports presence, the

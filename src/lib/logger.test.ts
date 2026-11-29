@@ -120,6 +120,25 @@ describe("errorDiagnostics", () => {
     expect(String(diagnostics.errorStack)).not.toContain("u:p@");
   });
 
+  it("keeps SQLSTATE for wrapped Drizzle errors without logging SQL or stack text", () => {
+    const driverError = Object.assign(new Error('relation "account" does not exist; password=secret'), {
+      code: "42P01",
+      severity: "ERROR",
+      routine: "parserOpenTable"
+    });
+    const drizzleError = Object.assign(new Error("Failed query: select * from account where email = 'private@example.com'"), {
+      name: "DrizzleQueryError",
+      cause: driverError
+    });
+    const diagnostics = errorDiagnostics(drizzleError);
+    expect(diagnostics.pgCode).toBe("42P01");
+    expect(diagnostics.pgSeverity).toBe("ERROR");
+    expect(diagnostics.pgRoutine).toBe("parserOpenTable");
+    expect(diagnostics.errorMessage).toBe("Database operation failed");
+    expect(diagnostics.errorStack).toBeUndefined();
+    expect(JSON.stringify(diagnostics)).not.toMatch(/select \*|private@example|password=secret|relation/i);
+  });
+
   it("omits the stack trace when LOG_STACK_TRACES=false", () => {
     const previous = process.env.LOG_STACK_TRACES;
     process.env.LOG_STACK_TRACES = "false";

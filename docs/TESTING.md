@@ -3,6 +3,7 @@
 ## Automated checks
 
 ```bash
+npm run db:validate
 npm run typecheck
 npm run lint
 npm run test
@@ -15,7 +16,8 @@ Authentication and database coverage runs against in-process fakes and an embedd
 
 - `src/db/auth-integration.test.ts` boots **PGlite** (real PostgreSQL compiled to WASM), applies the checked-in migrations from `drizzle/`, and exercises the standard cookie-session authentication layer end to end: signup, verification email delivery and single-use verification callback, blocked sign-in before verification, session-backed sign-in and sign-out, wrong-password rejection, enumeration-safe duplicate registration, password reset with prior-session revocation, Google OAuth user linking, and signup against a database that was never migrated. No production or shared database is touched.
 - `src/auth/password.test.ts` covers `crypto.scrypt` password hashing, unique salts, Unicode normalization, constant-time verification and malformed hash rejection.
-- `src/db/index.test.ts` covers pool configuration (missing/malformed `DATABASE_URL`, non-PostgreSQL protocols, TLS resolution incl. `sslmode` passthrough and the `DATABASE_SSL` override, pool sizing clamps) and health/schema checks with a mocked driver.
+- `src/db/index.test.ts` covers pool configuration (missing/malformed `DATABASE_URL`, non-PostgreSQL protocols, TLS resolution incl. `sslmode` passthrough and the `DATABASE_SSL` override, pool sizing clamps, and the explicit `public` search path) and health/schema checks with a mocked driver.
+- `src/db/migration-release.test.ts` proves Vercel preview builds skip migrations and production/unknown environments fail closed when `DATABASE_URL` is missing. The release runner uses a transaction row lock so it also serializes correctly through transaction-pooling PostgreSQL proxies.
 - `src/app/api/auth/auth-routes.test.ts` verifies the auth route handlers: `HttpOnly` cookie attributes, CSRF origin rejection, expected 4xx responses without reference IDs, and unexpected/database failures classified as `AUTH_DATABASE_ERROR` (or the classified database code) with a reference ID and no leaked internals.
 - `src/app/api/health/health.test.ts` covers the public and restricted health endpoints (404-unauthorized behavior, super-admin access, 503 with reference ID, missing-table reporting).
 - `src/lib/errors.test.ts`, `src/lib/logger.test.ts` cover classification, reference-ID stability across re-wraps, log redaction and structured output.

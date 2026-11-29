@@ -31,9 +31,12 @@ export type RequiredAuthTable = (typeof REQUIRED_AUTH_TABLES)[number];
 
 /** Columns that must exist for authentication to function correctly. */
 export const REQUIRED_AUTH_COLUMNS: Record<RequiredAuthTable, string[]> = {
-  user: ["id", "name", "email", "email_verified", "platform_role", "created_at", "updated_at"],
-  session: ["id", "expires_at", "token", "user_id", "created_at", "updated_at"],
-  account: ["id", "account_id", "provider_id", "user_id", "password", "created_at", "updated_at"],
+  user: ["id", "name", "email", "email_verified", "image", "platform_role", "created_at", "updated_at"],
+  session: ["id", "expires_at", "token", "created_at", "updated_at", "ip_address", "user_agent", "user_id"],
+  account: [
+    "id", "account_id", "provider_id", "user_id", "access_token", "refresh_token", "id_token",
+    "access_token_expires_at", "refresh_token_expires_at", "scope", "password", "created_at", "updated_at"
+  ],
   verification: ["id", "identifier", "value", "expires_at", "created_at", "updated_at"]
 };
 
@@ -175,8 +178,19 @@ function parseQueryTimeout(): number {
 
 export function buildPoolConfig(connectionString: string): PoolConfig {
   const isProduction = process.env.NODE_ENV === "production";
+  let existingOptions = "";
+  try {
+    existingOptions = new URL(connectionString).searchParams.get("options")?.trim() ?? "";
+  } catch {
+    // resolveDatabaseConfig() normally validates this first; avoid throwing
+    // from configuration inspection helpers on malformed input.
+  }
   return {
     connectionString,
+    // Every unqualified Drizzle mapping is intentionally pinned to public.
+    // This prevents per-role search_path drift from silently moving ORM calls
+    // onto an unexpected schema.
+    options: `${existingOptions} -c search_path=public`.trim(),
     max: parsePoolMax(isProduction),
     idleTimeoutMillis: 30_000,
     connectionTimeoutMillis: parseConnectionTimeout(),
@@ -331,8 +345,13 @@ export async function readAppliedMigrations(): Promise<string[] | undefined> {
       "SELECT hash, created_at FROM drizzle.__drizzle_migrations ORDER BY created_at"
     );
     return result.rows.map((row) => String(row.created_at));
-  } catch {
-    return undefined;
+  } catch (error) {
+    const code = typeof (error as { code?: unknown })?.code === "string" ? (error as { code: string }).code : "";
+    // An absent journal is expected before the first migration. Permission,
+    // connection, and other catalog failures must not masquerade as an empty
+    // migration history; let the caller classify them separately.
+    if (code === "42P01" || code === "3F000") return undefined;
+    throw error;
   }
 }
 
@@ -411,7 +430,9 @@ export async function checkAuthSchema(): Promise<AuthSchemaResult> {
   } catch (error) {
     const classified = classifyDatabaseError(error, "database.schema");
     const migrationRequired =
-      classified.code === ERROR_CODES.DATABASE_TABLE_MISSING || classified.code === ERROR_CODES.DATABASE_SCHEMA_ERROR;
+      classified.code === ERROR_CODES.DATABASE_TABLE_MISSING ||
+      classified.code === ERROR_CODES.DATABASE_COLUMN_MISSING ||
+      classified.code === ERROR_CODES.DATABASE_SCHEMA_ERROR;
     logger.error("DATABASE_SCHEMA_CHECK_FAILED", {
       operation: "database.schema",
       code: classified.code,
