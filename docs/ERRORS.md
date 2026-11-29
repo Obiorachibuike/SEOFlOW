@@ -150,7 +150,7 @@ that never creates, alters or deletes data. It verifies:
 - connectivity (`SELECT 1`)
 - presence of `user`, `session`, `account`, `verification`
 - presence of every required column
-- actual database/current schema/search path (the application maps to `public`)
+- actual database and dedicated `seoflow` schema presence (every Drizzle table and journal table is explicitly scoped to `seoflow`)
 - authentication primary/unique/foreign-key constraints and required indexes
 - migration journal hashes and recorded timestamps against every committed SQL file
 

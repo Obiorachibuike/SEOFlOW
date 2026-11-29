@@ -1,12 +1,12 @@
 {
-  "id": "5de71056-08b0-4eb5-b702-8f8e81931ab3",
+  "id": "d3ef5e66-255f-4ed6-9118-9c4136c9e87d",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
-    "public.account": {
+    "seoflow.account": {
       "name": "account",
-      "schema": "",
+      "schema": "seoflow",
       "columns": {
         "id": {
           "name": "id",
@@ -132,6 +132,7 @@
           "name": "account_user_id_user_id_fk",
           "tableFrom": "account",
           "tableTo": "user",
+          "schemaTo": "seoflow",
           "columnsFrom": [
             "user_id"
           ],
@@ -148,9 +149,9 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.admin_audit_logs": {
+    "seoflow.admin_audit_logs": {
       "name": "admin_audit_logs",
-      "schema": "",
+      "schema": "seoflow",
       "columns": {
         "id": {
           "name": "id",
@@ -226,6 +227,7 @@
           "name": "admin_audit_logs_actor_id_user_id_fk",
           "tableFrom": "admin_audit_logs",
           "tableTo": "user",
+          "schemaTo": "seoflow",
           "columnsFrom": [
             "actor_id"
           ],
@@ -242,9 +244,9 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.ai_conversations": {
+    "seoflow.ai_conversations": {
       "name": "ai_conversations",
-      "schema": "",
+      "schema": "seoflow",
       "columns": {
         "id": {
           "name": "id",
@@ -321,6 +323,7 @@
           "name": "ai_conversations_organization_id_organizations_id_fk",
           "tableFrom": "ai_conversations",
           "tableTo": "organizations",
+          "schemaTo": "seoflow",
           "columnsFrom": [
             "organization_id"
           ],
@@ -334,6 +337,7 @@
           "name": "ai_conversations_project_id_projects_id_fk",
           "tableFrom": "ai_conversations",
           "tableTo": "projects",
+          "schemaTo": "seoflow",
           "columnsFrom": [
             "project_id"
           ],
@@ -347,6 +351,7 @@
           "name": "ai_conversations_user_id_user_id_fk",
           "tableFrom": "ai_conversations",
           "tableTo": "user",
+          "schemaTo": "seoflow",
           "columnsFrom": [
             "user_id"
           ],
@@ -363,9 +368,9 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.ai_messages": {
+    "seoflow.ai_messages": {
       "name": "ai_messages",
-      "schema": "",
+      "schema": "seoflow",
       "columns": {
         "id": {
           "name": "id",
@@ -447,6 +452,7 @@
           "name": "ai_messages_conversation_id_ai_conversations_id_fk",
           "tableFrom": "ai_messages",
           "tableTo": "ai_conversations",
+          "schemaTo": "seoflow",
           "columnsFrom": [
             "conversation_id"
           ],
@@ -460,6 +466,7 @@
           "name": "ai_messages_provider_id_ai_providers_id_fk",
           "tableFrom": "ai_messages",
           "tableTo": "ai_providers",
+          "schemaTo": "seoflow",
           "columnsFrom": [
             "provider_id"
           ],
@@ -473,6 +480,7 @@
           "name": "ai_messages_model_id_ai_models_id_fk",
           "tableFrom": "ai_messages",
           "tableTo": "ai_models",
+          "schemaTo": "seoflow",
           "columnsFrom": [
             "model_id"
           ],
@@ -489,9 +497,9 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.ai_models": {
+    "seoflow.ai_models": {
       "name": "ai_models",
-      "schema": "",
+      "schema": "seoflow",
       "columns": {
         "id": {
           "name": "id",
@@ -580,6 +588,7 @@
           "name": "ai_models_provider_id_ai_providers_id_fk",
           "tableFrom": "ai_models",
           "tableTo": "ai_providers",
+          "schemaTo": "seoflow",
           "columnsFrom": [
             "provider_id"
           ],
@@ -596,9 +605,9 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.ai_providers": {
+    "seoflow.ai_providers": {
       "name": "ai_providers",
-      "schema": "",
+      "schema": "seoflow",
       "columns": {
         "id": {
           "name": "id",
@@ -671,6 +680,7 @@
           "name": "ai_providers_created_by_user_id_fk",
           "tableFrom": "ai_providers",
           "tableTo": "user",
+          "schemaTo": "seoflow",
           "columnsFrom": [
             "created_by"
           ],
@@ -695,9 +705,9 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.ai_task_assignments": {
+    "seoflow.ai_task_assignments": {
       "name": "ai_task_assignments",
-      "schema": "",
+      "schema": "seoflow",
       "columns": {
         "id": {
           "name": "id",
@@ -789,6 +799,7 @@
           "name": "ai_task_assignments_model_id_ai_models_id_fk",
           "tableFrom": "ai_task_assignments",
           "tableTo": "ai_models",
+          "schemaTo": "seoflow",
           "columnsFrom": [
             "model_id"
           ],
@@ -805,9 +816,9 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.ai_usage": {
+    "seoflow.ai_usage": {
       "name": "ai_usage",
-      "schema": "",
+      "schema": "seoflow",
       "columns": {
         "id": {
           "name": "id",
@@ -909,6 +920,7 @@
           "name": "ai_usage_organization_id_organizations_id_fk",
           "tableFrom": "ai_usage",
           "tableTo": "organizations",
+          "schemaTo": "seoflow",
           "columnsFrom": [
             "organization_id"
           ],
@@ -922,6 +934,7 @@
           "name": "ai_usage_project_id_projects_id_fk",
           "tableFrom": "ai_usage",
           "tableTo": "projects",
+          "schemaTo": "seoflow",
           "columnsFrom": [
             "project_id"
           ],
@@ -935,6 +948,7 @@
           "name": "ai_usage_user_id_user_id_fk",
           "tableFrom": "ai_usage",
           "tableTo": "user",
+          "schemaTo": "seoflow",
           "columnsFrom": [
             "user_id"
           ],
@@ -948,6 +962,7 @@
           "name": "ai_usage_provider_id_ai_providers_id_fk",
           "tableFrom": "ai_usage",
           "tableTo": "ai_providers",
+          "schemaTo": "seoflow",
           "columnsFrom": [
             "provider_id"
           ],
@@ -961,6 +976,7 @@
           "name": "ai_usage_model_id_ai_models_id_fk",
           "tableFrom": "ai_usage",
           "tableTo": "ai_models",
+          "schemaTo": "seoflow",
           "columnsFrom": [
             "model_id"
           ],
@@ -977,9 +993,9 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.audit_reports": {
+    "seoflow.audit_reports": {
       "name": "audit_reports",
-      "schema": "",
+      "schema": "seoflow",
       "columns": {
         "id": {
           "name": "id",
@@ -1060,6 +1076,7 @@
           "name": "audit_reports_project_id_projects_id_fk",
           "tableFrom": "audit_reports",
           "tableTo": "projects",
+          "schemaTo": "seoflow",
           "columnsFrom": [
             "project_id"
           ],
@@ -1073,6 +1090,7 @@
           "name": "audit_reports_crawl_id_crawl_jobs_id_fk",
           "tableFrom": "audit_reports",
           "tableTo": "crawl_jobs",
+          "schemaTo": "seoflow",
           "columnsFrom": [
             "crawl_id"
           ],
@@ -1097,9 +1115,406 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.content_documents": {
+    "seoflow.backlink_snapshots": {
+      "name": "backlink_snapshots",
+      "schema": "seoflow",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "project_id": {
+          "name": "project_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "provider": {
+          "name": "provider",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "target": {
+          "name": "target",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "total_backlinks": {
+          "name": "total_backlinks",
+          "type": "numeric(20, 0)",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "referring_domains": {
+          "name": "referring_domains",
+          "type": "numeric(20, 0)",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "referring_main_domains": {
+          "name": "referring_main_domains",
+          "type": "numeric(20, 0)",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "referring_ips": {
+          "name": "referring_ips",
+          "type": "numeric(20, 0)",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "domain_rank": {
+          "name": "domain_rank",
+          "type": "real",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "source_task_id": {
+          "name": "source_task_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "observed_at": {
+          "name": "observed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "backlink_snapshots_project_time_idx": {
+          "name": "backlink_snapshots_project_time_idx",
+          "columns": [
+            {
+              "expression": "project_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "observed_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "backlink_snapshots_project_id_projects_id_fk": {
+          "name": "backlink_snapshots_project_id_projects_id_fk",
+          "tableFrom": "backlink_snapshots",
+          "tableTo": "projects",
+          "schemaTo": "seoflow",
+          "columnsFrom": [
+            "project_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "seoflow.billing_checkout_sessions": {
+      "name": "billing_checkout_sessions",
+      "schema": "seoflow",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "organization_id": {
+          "name": "organization_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "plan_id": {
+          "name": "plan_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "provider": {
+          "name": "provider",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "reference": {
+          "name": "reference",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "provider_checkout_id": {
+          "name": "provider_checkout_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "checkout_url": {
+          "name": "checkout_url",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'creating'"
+        },
+        "expires_at": {
+          "name": "expires_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "billing_checkout_one_pending_org_uq": {
+          "name": "billing_checkout_one_pending_org_uq",
+          "columns": [
+            {
+              "expression": "organization_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"status\" in ('creating', 'pending')",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "billing_checkout_org_status_idx": {
+          "name": "billing_checkout_org_status_idx",
+          "columns": [
+            {
+              "expression": "organization_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "status",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "billing_checkout_sessions_organization_id_organizations_id_fk": {
+          "name": "billing_checkout_sessions_organization_id_organizations_id_fk",
+          "tableFrom": "billing_checkout_sessions",
+          "tableTo": "organizations",
+          "schemaTo": "seoflow",
+          "columnsFrom": [
+            "organization_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "billing_checkout_sessions_plan_id_plans_id_fk": {
+          "name": "billing_checkout_sessions_plan_id_plans_id_fk",
+          "tableFrom": "billing_checkout_sessions",
+          "tableTo": "plans",
+          "schemaTo": "seoflow",
+          "columnsFrom": [
+            "plan_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "billing_checkout_sessions_reference_unique": {
+          "name": "billing_checkout_sessions_reference_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "reference"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "seoflow.competitor_snapshots": {
+      "name": "competitor_snapshots",
+      "schema": "seoflow",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "project_id": {
+          "name": "project_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "provider": {
+          "name": "provider",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "competitor_domain": {
+          "name": "competitor_domain",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "intersections": {
+          "name": "intersections",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "average_position": {
+          "name": "average_position",
+          "type": "real",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "source_task_id": {
+          "name": "source_task_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "observed_at": {
+          "name": "observed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "competitor_snapshots_project_time_idx": {
+          "name": "competitor_snapshots_project_time_idx",
+          "columns": [
+            {
+              "expression": "project_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "observed_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "competitor_snapshots_project_domain_idx": {
+          "name": "competitor_snapshots_project_domain_idx",
+          "columns": [
+            {
+              "expression": "project_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "competitor_domain",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "competitor_snapshots_project_id_projects_id_fk": {
+          "name": "competitor_snapshots_project_id_projects_id_fk",
+          "tableFrom": "competitor_snapshots",
+          "tableTo": "projects",
+          "schemaTo": "seoflow",
+          "columnsFrom": [
+            "project_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "seoflow.content_documents": {
       "name": "content_documents",
-      "schema": "",
+      "schema": "seoflow",
       "columns": {
         "id": {
           "name": "id",
@@ -1196,6 +1611,7 @@
           "name": "content_documents_project_id_projects_id_fk",
           "tableFrom": "content_documents",
           "tableTo": "projects",
+          "schemaTo": "seoflow",
           "columnsFrom": [
             "project_id"
           ],
@@ -1209,6 +1625,7 @@
           "name": "content_documents_created_by_user_id_fk",
           "tableFrom": "content_documents",
           "tableTo": "user",
+          "schemaTo": "seoflow",
           "columnsFrom": [
             "created_by"
           ],
@@ -1225,9 +1642,9 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.content_revisions": {
+    "seoflow.content_revisions": {
       "name": "content_revisions",
-      "schema": "",
+      "schema": "seoflow",
       "columns": {
         "id": {
           "name": "id",
@@ -1308,6 +1725,7 @@
           "name": "content_revisions_document_id_content_documents_id_fk",
           "tableFrom": "content_revisions",
           "tableTo": "content_documents",
+          "schemaTo": "seoflow",
           "columnsFrom": [
             "document_id"
           ],
@@ -1321,6 +1739,7 @@
           "name": "content_revisions_created_by_user_id_fk",
           "tableFrom": "content_revisions",
           "tableTo": "user",
+          "schemaTo": "seoflow",
           "columnsFrom": [
             "created_by"
           ],
@@ -1337,9 +1756,9 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.crawl_jobs": {
+    "seoflow.crawl_jobs": {
       "name": "crawl_jobs",
-      "schema": "",
+      "schema": "seoflow",
       "columns": {
         "id": {
           "name": "id",
@@ -1363,7 +1782,7 @@
         "status": {
           "name": "status",
           "type": "crawl_status",
-          "typeSchema": "public",
+          "typeSchema": "seoflow",
           "primaryKey": false,
           "notNull": true,
           "default": "'queued'"
@@ -1469,6 +1888,7 @@
           "name": "crawl_jobs_project_id_projects_id_fk",
           "tableFrom": "crawl_jobs",
           "tableTo": "projects",
+          "schemaTo": "seoflow",
           "columnsFrom": [
             "project_id"
           ],
@@ -1482,6 +1902,7 @@
           "name": "crawl_jobs_requested_by_user_id_fk",
           "tableFrom": "crawl_jobs",
           "tableTo": "user",
+          "schemaTo": "seoflow",
           "columnsFrom": [
             "requested_by"
           ],
@@ -1498,9 +1919,9 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.crawl_links": {
+    "seoflow.crawl_links": {
       "name": "crawl_links",
-      "schema": "",
+      "schema": "seoflow",
       "columns": {
         "id": {
           "name": "id",
@@ -1608,6 +2029,7 @@
           "name": "crawl_links_crawl_id_crawl_jobs_id_fk",
           "tableFrom": "crawl_links",
           "tableTo": "crawl_jobs",
+          "schemaTo": "seoflow",
           "columnsFrom": [
             "crawl_id"
           ],
@@ -1621,6 +2043,7 @@
           "name": "crawl_links_source_page_id_crawled_pages_id_fk",
           "tableFrom": "crawl_links",
           "tableTo": "crawled_pages",
+          "schemaTo": "seoflow",
           "columnsFrom": [
             "source_page_id"
           ],
@@ -1637,9 +2060,9 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.crawled_pages": {
+    "seoflow.crawled_pages": {
       "name": "crawled_pages",
-      "schema": "",
+      "schema": "seoflow",
       "columns": {
         "id": {
           "name": "id",
@@ -1929,6 +2352,7 @@
           "name": "crawled_pages_crawl_id_crawl_jobs_id_fk",
           "tableFrom": "crawled_pages",
           "tableTo": "crawl_jobs",
+          "schemaTo": "seoflow",
           "columnsFrom": [
             "crawl_id"
           ],
@@ -1942,6 +2366,7 @@
           "name": "crawled_pages_project_id_projects_id_fk",
           "tableFrom": "crawled_pages",
           "tableTo": "projects",
+          "schemaTo": "seoflow",
           "columnsFrom": [
             "project_id"
           ],
@@ -1958,9 +2383,9 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.keyword_metrics": {
+    "seoflow.keyword_metrics": {
       "name": "keyword_metrics",
-      "schema": "",
+      "schema": "seoflow",
       "columns": {
         "id": {
           "name": "id",
@@ -2060,6 +2485,7 @@
           "name": "keyword_metrics_keyword_id_keywords_id_fk",
           "tableFrom": "keyword_metrics",
           "tableTo": "keywords",
+          "schemaTo": "seoflow",
           "columnsFrom": [
             "keyword_id"
           ],
@@ -2076,9 +2502,9 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.keywords": {
+    "seoflow.keywords": {
       "name": "keywords",
-      "schema": "",
+      "schema": "seoflow",
       "columns": {
         "id": {
           "name": "id",
@@ -2192,6 +2618,7 @@
           "name": "keywords_project_id_projects_id_fk",
           "tableFrom": "keywords",
           "tableTo": "projects",
+          "schemaTo": "seoflow",
           "columnsFrom": [
             "project_id"
           ],
@@ -2205,6 +2632,7 @@
           "name": "keywords_created_by_user_id_fk",
           "tableFrom": "keywords",
           "tableTo": "user",
+          "schemaTo": "seoflow",
           "columnsFrom": [
             "created_by"
           ],
@@ -2221,9 +2649,9 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.organization_invitations": {
+    "seoflow.organization_invitations": {
       "name": "organization_invitations",
-      "schema": "",
+      "schema": "seoflow",
       "columns": {
         "id": {
           "name": "id",
@@ -2247,7 +2675,7 @@
         "role": {
           "name": "role",
           "type": "organization_role",
-          "typeSchema": "public",
+          "typeSchema": "seoflow",
           "primaryKey": false,
           "notNull": true,
           "default": "'viewer'"
@@ -2312,6 +2740,7 @@
           "name": "organization_invitations_organization_id_organizations_id_fk",
           "tableFrom": "organization_invitations",
           "tableTo": "organizations",
+          "schemaTo": "seoflow",
           "columnsFrom": [
             "organization_id"
           ],
@@ -2325,6 +2754,7 @@
           "name": "organization_invitations_invited_by_user_id_fk",
           "tableFrom": "organization_invitations",
           "tableTo": "user",
+          "schemaTo": "seoflow",
           "columnsFrom": [
             "invited_by"
           ],
@@ -2349,9 +2779,9 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.organization_members": {
+    "seoflow.organization_members": {
       "name": "organization_members",
-      "schema": "",
+      "schema": "seoflow",
       "columns": {
         "id": {
           "name": "id",
@@ -2375,7 +2805,7 @@
         "role": {
           "name": "role",
           "type": "organization_role",
-          "typeSchema": "public",
+          "typeSchema": "seoflow",
           "primaryKey": false,
           "notNull": true,
           "default": "'viewer'"
@@ -2431,6 +2861,7 @@
           "name": "organization_members_organization_id_organizations_id_fk",
           "tableFrom": "organization_members",
           "tableTo": "organizations",
+          "schemaTo": "seoflow",
           "columnsFrom": [
             "organization_id"
           ],
@@ -2444,6 +2875,7 @@
           "name": "organization_members_user_id_user_id_fk",
           "tableFrom": "organization_members",
           "tableTo": "user",
+          "schemaTo": "seoflow",
           "columnsFrom": [
             "user_id"
           ],
@@ -2460,9 +2892,9 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.organizations": {
+    "seoflow.organizations": {
       "name": "organizations",
-      "schema": "",
+      "schema": "seoflow",
       "columns": {
         "id": {
           "name": "id",
@@ -2510,6 +2942,7 @@
           "name": "organizations_created_by_user_id_fk",
           "tableFrom": "organizations",
           "tableTo": "user",
+          "schemaTo": "seoflow",
           "columnsFrom": [
             "created_by"
           ],
@@ -2534,9 +2967,98 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.plans": {
+    "seoflow.payment_webhook_events": {
+      "name": "payment_webhook_events",
+      "schema": "seoflow",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "provider": {
+          "name": "provider",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "event_id": {
+          "name": "event_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "event_type": {
+          "name": "event_type",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "processed_at": {
+          "name": "processed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "payment_webhook_provider_event_uq": {
+          "name": "payment_webhook_provider_event_uq",
+          "columns": [
+            {
+              "expression": "provider",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "event_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "payment_webhook_received_idx": {
+          "name": "payment_webhook_received_idx",
+          "columns": [
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "seoflow.plans": {
       "name": "plans",
-      "schema": "",
+      "schema": "seoflow",
       "columns": {
         "id": {
           "name": "id",
@@ -2595,6 +3117,18 @@
           "primaryKey": false,
           "notNull": true
         },
+        "stripe_price_id": {
+          "name": "stripe_price_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "paystack_plan_code": {
+          "name": "paystack_plan_code",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "features": {
           "name": "features",
           "type": "jsonb",
@@ -2640,9 +3174,9 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.project_integrations": {
+    "seoflow.project_integrations": {
       "name": "project_integrations",
-      "schema": "",
+      "schema": "seoflow",
       "columns": {
         "id": {
           "name": "id",
@@ -2737,6 +3271,7 @@
           "name": "project_integrations_project_id_projects_id_fk",
           "tableFrom": "project_integrations",
           "tableTo": "projects",
+          "schemaTo": "seoflow",
           "columnsFrom": [
             "project_id"
           ],
@@ -2753,9 +3288,9 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.projects": {
+    "seoflow.projects": {
       "name": "projects",
-      "schema": "",
+      "schema": "seoflow",
       "columns": {
         "id": {
           "name": "id",
@@ -2871,6 +3406,7 @@
           "name": "projects_organization_id_organizations_id_fk",
           "tableFrom": "projects",
           "tableTo": "organizations",
+          "schemaTo": "seoflow",
           "columnsFrom": [
             "organization_id"
           ],
@@ -2884,6 +3420,7 @@
           "name": "projects_created_by_user_id_fk",
           "tableFrom": "projects",
           "tableTo": "user",
+          "schemaTo": "seoflow",
           "columnsFrom": [
             "created_by"
           ],
@@ -2900,9 +3437,9 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.rank_observations": {
+    "seoflow.rank_observations": {
       "name": "rank_observations",
-      "schema": "",
+      "schema": "seoflow",
       "columns": {
         "id": {
           "name": "id",
@@ -2991,6 +3528,7 @@
           "name": "rank_observations_keyword_id_keywords_id_fk",
           "tableFrom": "rank_observations",
           "tableTo": "keywords",
+          "schemaTo": "seoflow",
           "columnsFrom": [
             "keyword_id"
           ],
@@ -3007,9 +3545,395 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.seo_issues": {
+    "seoflow.rate_limit_buckets": {
+      "name": "rate_limit_buckets",
+      "schema": "seoflow",
+      "columns": {
+        "key_hash": {
+          "name": "key_hash",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "count": {
+          "name": "count",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "reset_at": {
+          "name": "reset_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {
+        "rate_limit_reset_idx": {
+          "name": "rate_limit_reset_idx",
+          "columns": [
+            {
+              "expression": "reset_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "seoflow.report_artifacts": {
+      "name": "report_artifacts",
+      "schema": "seoflow",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "organization_id": {
+          "name": "organization_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "project_id": {
+          "name": "project_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "crawl_id": {
+          "name": "crawl_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_by": {
+          "name": "created_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "format": {
+          "name": "format",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "object_key": {
+          "name": "object_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "content_type": {
+          "name": "content_type",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "byte_size": {
+          "name": "byte_size",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "sha256": {
+          "name": "sha256",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "report_artifacts_project_time_idx": {
+          "name": "report_artifacts_project_time_idx",
+          "columns": [
+            {
+              "expression": "project_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "report_artifacts_crawl_idx": {
+          "name": "report_artifacts_crawl_idx",
+          "columns": [
+            {
+              "expression": "crawl_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "report_artifacts_organization_id_organizations_id_fk": {
+          "name": "report_artifacts_organization_id_organizations_id_fk",
+          "tableFrom": "report_artifacts",
+          "tableTo": "organizations",
+          "schemaTo": "seoflow",
+          "columnsFrom": [
+            "organization_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "report_artifacts_project_id_projects_id_fk": {
+          "name": "report_artifacts_project_id_projects_id_fk",
+          "tableFrom": "report_artifacts",
+          "tableTo": "projects",
+          "schemaTo": "seoflow",
+          "columnsFrom": [
+            "project_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "report_artifacts_crawl_id_crawl_jobs_id_fk": {
+          "name": "report_artifacts_crawl_id_crawl_jobs_id_fk",
+          "tableFrom": "report_artifacts",
+          "tableTo": "crawl_jobs",
+          "schemaTo": "seoflow",
+          "columnsFrom": [
+            "crawl_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "report_artifacts_created_by_user_id_fk": {
+          "name": "report_artifacts_created_by_user_id_fk",
+          "tableFrom": "report_artifacts",
+          "tableTo": "user",
+          "schemaTo": "seoflow",
+          "columnsFrom": [
+            "created_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "report_artifacts_object_key_unique": {
+          "name": "report_artifacts_object_key_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "object_key"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "seoflow.seo_data_usage": {
+      "name": "seo_data_usage",
+      "schema": "seoflow",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "organization_id": {
+          "name": "organization_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "project_id": {
+          "name": "project_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "provider": {
+          "name": "provider",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "operation": {
+          "name": "operation",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "external_task_id": {
+          "name": "external_task_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "estimated_cost": {
+          "name": "estimated_cost",
+          "type": "numeric(12, 8)",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "requested_at": {
+          "name": "requested_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "seo_data_usage_org_time_idx": {
+          "name": "seo_data_usage_org_time_idx",
+          "columns": [
+            {
+              "expression": "organization_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "requested_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "seo_data_usage_project_time_idx": {
+          "name": "seo_data_usage_project_time_idx",
+          "columns": [
+            {
+              "expression": "project_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "requested_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "seo_data_usage_organization_id_organizations_id_fk": {
+          "name": "seo_data_usage_organization_id_organizations_id_fk",
+          "tableFrom": "seo_data_usage",
+          "tableTo": "organizations",
+          "schemaTo": "seoflow",
+          "columnsFrom": [
+            "organization_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "seo_data_usage_project_id_projects_id_fk": {
+          "name": "seo_data_usage_project_id_projects_id_fk",
+          "tableFrom": "seo_data_usage",
+          "tableTo": "projects",
+          "schemaTo": "seoflow",
+          "columnsFrom": [
+            "project_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "seo_data_usage_user_id_user_id_fk": {
+          "name": "seo_data_usage_user_id_user_id_fk",
+          "tableFrom": "seo_data_usage",
+          "tableTo": "user",
+          "schemaTo": "seoflow",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "seoflow.seo_issues": {
       "name": "seo_issues",
-      "schema": "",
+      "schema": "seoflow",
       "columns": {
         "id": {
           "name": "id",
@@ -3057,7 +3981,7 @@
         "severity": {
           "name": "severity",
           "type": "issue_severity",
-          "typeSchema": "public",
+          "typeSchema": "seoflow",
           "primaryKey": false,
           "notNull": true
         },
@@ -3143,6 +4067,7 @@
           "name": "seo_issues_crawl_id_crawl_jobs_id_fk",
           "tableFrom": "seo_issues",
           "tableTo": "crawl_jobs",
+          "schemaTo": "seoflow",
           "columnsFrom": [
             "crawl_id"
           ],
@@ -3156,6 +4081,7 @@
           "name": "seo_issues_project_id_projects_id_fk",
           "tableFrom": "seo_issues",
           "tableTo": "projects",
+          "schemaTo": "seoflow",
           "columnsFrom": [
             "project_id"
           ],
@@ -3169,6 +4095,7 @@
           "name": "seo_issues_page_id_crawled_pages_id_fk",
           "tableFrom": "seo_issues",
           "tableTo": "crawled_pages",
+          "schemaTo": "seoflow",
           "columnsFrom": [
             "page_id"
           ],
@@ -3185,9 +4112,9 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.session": {
+    "seoflow.session": {
       "name": "session",
-      "schema": "",
+      "schema": "seoflow",
       "columns": {
         "id": {
           "name": "id",
@@ -3262,6 +4189,7 @@
           "name": "session_user_id_user_id_fk",
           "tableFrom": "session",
           "tableTo": "user",
+          "schemaTo": "seoflow",
           "columnsFrom": [
             "user_id"
           ],
@@ -3286,9 +4214,9 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.subscriptions": {
+    "seoflow.subscriptions": {
       "name": "subscriptions",
-      "schema": "",
+      "schema": "seoflow",
       "columns": {
         "id": {
           "name": "id",
@@ -3316,8 +4244,20 @@
           "notNull": true,
           "default": "'internal'"
         },
+        "provider_customer_id": {
+          "name": "provider_customer_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "provider_subscription_id": {
           "name": "provider_subscription_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "provider_action_token_ciphertext": {
+          "name": "provider_action_token_ciphertext",
           "type": "text",
           "primaryKey": false,
           "notNull": false
@@ -3325,7 +4265,7 @@
         "status": {
           "name": "status",
           "type": "subscription_status",
-          "typeSchema": "public",
+          "typeSchema": "seoflow",
           "primaryKey": false,
           "notNull": true,
           "default": "'active'"
@@ -3385,6 +4325,7 @@
           "name": "subscriptions_organization_id_organizations_id_fk",
           "tableFrom": "subscriptions",
           "tableTo": "organizations",
+          "schemaTo": "seoflow",
           "columnsFrom": [
             "organization_id"
           ],
@@ -3398,6 +4339,7 @@
           "name": "subscriptions_plan_id_plans_id_fk",
           "tableFrom": "subscriptions",
           "tableTo": "plans",
+          "schemaTo": "seoflow",
           "columnsFrom": [
             "plan_id"
           ],
@@ -3422,9 +4364,9 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.system_settings": {
+    "seoflow.system_settings": {
       "name": "system_settings",
-      "schema": "",
+      "schema": "seoflow",
       "columns": {
         "key": {
           "name": "key",
@@ -3458,6 +4400,7 @@
           "name": "system_settings_updated_by_user_id_fk",
           "tableFrom": "system_settings",
           "tableTo": "user",
+          "schemaTo": "seoflow",
           "columnsFrom": [
             "updated_by"
           ],
@@ -3474,9 +4417,9 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.usage_records": {
+    "seoflow.usage_records": {
       "name": "usage_records",
-      "schema": "",
+      "schema": "seoflow",
       "columns": {
         "id": {
           "name": "id",
@@ -3579,6 +4522,7 @@
           "name": "usage_records_organization_id_organizations_id_fk",
           "tableFrom": "usage_records",
           "tableTo": "organizations",
+          "schemaTo": "seoflow",
           "columnsFrom": [
             "organization_id"
           ],
@@ -3595,9 +4539,9 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.user": {
+    "seoflow.user": {
       "name": "user",
-      "schema": "",
+      "schema": "seoflow",
       "columns": {
         "id": {
           "name": "id",
@@ -3633,7 +4577,7 @@
         "platform_role": {
           "name": "platform_role",
           "type": "platform_role",
-          "typeSchema": "public",
+          "typeSchema": "seoflow",
           "primaryKey": false,
           "notNull": true,
           "default": "'user'"
@@ -3669,9 +4613,9 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.verification": {
+    "seoflow.verification": {
       "name": "verification",
-      "schema": "",
+      "schema": "seoflow",
       "columns": {
         "id": {
           "name": "id",
@@ -3738,9 +4682,9 @@
     }
   },
   "enums": {
-    "public.crawl_status": {
+    "seoflow.crawl_status": {
       "name": "crawl_status",
-      "schema": "public",
+      "schema": "seoflow",
       "values": [
         "queued",
         "running",
@@ -3749,9 +4693,9 @@
         "cancelled"
       ]
     },
-    "public.issue_severity": {
+    "seoflow.issue_severity": {
       "name": "issue_severity",
-      "schema": "public",
+      "schema": "seoflow",
       "values": [
         "critical",
         "high",
@@ -3760,9 +4704,9 @@
         "info"
       ]
     },
-    "public.organization_role": {
+    "seoflow.organization_role": {
       "name": "organization_role",
-      "schema": "public",
+      "schema": "seoflow",
       "values": [
         "owner",
         "admin",
@@ -3771,17 +4715,17 @@
         "viewer"
       ]
     },
-    "public.platform_role": {
+    "seoflow.platform_role": {
       "name": "platform_role",
-      "schema": "public",
+      "schema": "seoflow",
       "values": [
         "user",
         "super_admin"
       ]
     },
-    "public.subscription_status": {
+    "seoflow.subscription_status": {
       "name": "subscription_status",
-      "schema": "public",
+      "schema": "seoflow",
       "values": [
         "trialing",
         "active",
@@ -3791,7 +4735,9 @@
       ]
     }
   },
-  "schemas": {},
+  "schemas": {
+    "seoflow": "seoflow"
+  },
   "sequences": {},
   "roles": {},
   "policies": {},
