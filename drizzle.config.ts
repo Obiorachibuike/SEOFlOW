@@ -5,6 +5,10 @@ export default defineConfig({
   schema: "./src/db/schema.ts",
   out: "./drizzle",
   dialect: "postgresql",
+  migrations: {
+    schema: "drizzle",
+    table: "__drizzle_migrations"
+  },
   dbCredentials: {
     url: process.env.DATABASE_URL ?? "postgres://postgres:postgres@localhost:5432/seoflow"
   },

@@ -96,12 +96,46 @@ export function sanitizeForLog(input: unknown): unknown {
   }
 }
 
+function errorChain(error: unknown): Error[] {
+  const result: Error[] = [];
+  const seen = new Set<object>();
+  let current = error;
+  while (current instanceof Error && !seen.has(current) && result.length < 8) {
+    seen.add(current);
+    result.push(current);
+    current = (current as Error & { cause?: unknown }).cause;
+  }
+  return result;
+}
+
+function databaseErrorDetails(error: unknown): { code?: string; databaseError: boolean; source?: Error } {
+  let recognizedSource: Error | undefined;
+  for (const candidate of errorChain(error)) {
+    const code = (candidate as Error & { code?: unknown }).code;
+    const recognizedDriverCode = typeof code === "string" &&
+      (/^[0-9A-Z]{5}$/.test(code) || /^(ECONN|ETIMEDOUT|EHOST|ENOTFOUND|EPIPE|57P03)/.test(code));
+    const recognizedDatabaseError = /(?:DrizzleQueryError|DatabaseError)/i.test(candidate.name) ||
+      /^failed query:/i.test(candidate.message);
+    if (recognizedDriverCode && typeof code === "string") {
+      return { code, databaseError: true, source: candidate };
+    }
+    if (recognizedDatabaseError && !recognizedSource) recognizedSource = candidate;
+  }
+  return recognizedSource
+    ? { databaseError: true, source: recognizedSource }
+    : { databaseError: false };
+}
+
 function sanitizeError(error: Error): Record<string, unknown> {
-  const pgCode = (error as { code?: unknown }).code;
+  const details = databaseErrorDetails(error);
   return {
     name: error.name,
-    message: typeof error.message === "string" ? redactString(error.message).slice(0, MAX_STRING) : "Unknown error",
-    ...(typeof pgCode === "string" ? { code: pgCode } : {})
+    message: details.databaseError
+      ? "Database operation failed"
+      : typeof error.message === "string"
+        ? redactString(error.message).slice(0, MAX_STRING)
+        : "Unknown error",
+    ...(details.code ? { code: details.code } : {})
   };
 }
 
@@ -164,21 +198,28 @@ function stackTracesEnabled(): boolean {
 }
 
 /**
- * Extract safe, structured diagnostics from an unknown thrown value: name,
- * redacted message, driver code/SQLSTATE, and (server-side only) a redacted
- * stack trace with the request-correlation fields already attached by callers.
+ * Extract safe structured diagnostics from an unknown thrown value. Database
+ * errors retain SQLSTATE/driver codes and safe severity/routine metadata, but
+ * deliberately omit raw messages and stacks because driver/ORM text may embed
+ * SQL, row values or connection details. Non-database errors retain the
+ * existing redacted server-side stack behavior.
  */
 export function errorDiagnostics(error: unknown): LogFields {
   if (error instanceof Error) {
-    const pgCode = (error as { code?: unknown }).code;
-    const pgSeverity = (error as { severity?: unknown }).severity;
-    const pgRoutine = (error as { routine?: unknown }).routine;
-    const stack = stackTracesEnabled() && typeof error.stack === "string" ? redactString(error.stack) : undefined;
+    const details = databaseErrorDetails(error);
+    const diagnosticSource = details.source ?? error;
+    const pgSeverity = (diagnosticSource as Error & { severity?: unknown }).severity;
+    const pgRoutine = (diagnosticSource as Error & { routine?: unknown }).routine;
+    const stack = !details.databaseError && stackTracesEnabled() && typeof error.stack === "string"
+      ? redactString(error.stack)
+      : undefined;
     return {
       errorName: error.name,
-      errorMessage: redactString(error.message).slice(0, MAX_STRING),
+      errorMessage: details.databaseError
+        ? "Database operation failed"
+        : redactString(error.message).slice(0, MAX_STRING),
       ...(stack ? { errorStack: stack.slice(0, MAX_STACK) } : {}),
-      ...(typeof pgCode === "string" ? { pgCode } : {}),
+      ...(details.code ? { pgCode: details.code } : {}),
       ...(typeof pgSeverity === "string" ? { pgSeverity } : {}),
       ...(typeof pgRoutine === "string" ? { pgRoutine } : {})
     };

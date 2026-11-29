@@ -65,13 +65,15 @@ npm run lint           # ESLint
 npm run test           # Vitest unit tests
 npm run test:e2e       # Playwright E2E (requires Chromium and a configured DB/app)
 npm run db:generate    # Generate a migration from src/db/schema.ts
-npm run db:migrate     # Apply checked-in migrations
+npm run db:validate    # Validate Drizzle migration journal consistency
+npm run db:migrate     # Apply checked-in migrations under a PostgreSQL row lock
+npm run db:verify      # Read-only schema + migration-history verification
 npm run db:seed        # Idempotently seed plans; optionally grant ADMIN_EMAIL
 npm run build          # Production Next.js build
 npm run start          # Production web server
 ```
 
-Schema changes are not applied automatically on web startup. Generate, inspect and commit migrations, then run `db:migrate` as a release step. Do not generate migrations against a production database. See [testing](docs/TESTING.md) for verification scope and the E2E prerequisites.
+Generate, inspect and commit migrations; never generate them against production. Vercel production builds run the serialized migration release step before building or promoting the new application. Preview builds skip production migrations. Other deployment platforms must run `npm run db:migrate` once as a release task before deploying dependent application code. See [deployment](docs/DEPLOYMENT.md) and [testing](docs/TESTING.md) for verification scope and E2E prerequisites.
 
 ## Operational readiness
 
