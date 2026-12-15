@@ -113,8 +113,9 @@ function databaseErrorDetails(error: unknown): { code?: string; databaseError: b
   for (const candidate of errorChain(error)) {
     const code = (candidate as Error & { code?: unknown }).code;
     const recognizedDriverCode = typeof code === "string" &&
-      (/^[0-9A-Z]{5}$/.test(code) || /^(ECONN|ETIMEDOUT|EHOST|ENOTFOUND|EPIPE|57P03)/.test(code));
-    const recognizedDatabaseError = /(?:DrizzleQueryError|DatabaseError)/i.test(candidate.name) ||
+      (/^[0-9A-Z]{5}$/.test(code) ||
+        /^(ECONN|ETIMEDOUT|CONNECT_TIMEOUT|EHOST|ENET|ENOTFOUND|EAI_|EPIPE|ERR_TLS_|ERR_SSL_|DEPTH_ZERO_SELF_SIGNED_CERT|SELF_SIGNED_CERT_IN_CHAIN|UNABLE_TO_VERIFY_LEAF_SIGNATURE|UNABLE_TO_GET_ISSUER_CERT|CERT_HAS_EXPIRED|CERT_NOT_YET_VALID|57P03)/.test(code));
+    const recognizedDatabaseError = /(?:DrizzleQueryError|DatabaseError|DatabaseConnectionConfigError)/i.test(candidate.name) ||
       /^failed query:/i.test(candidate.message);
     if (recognizedDriverCode && typeof code === "string") {
       return { code, databaseError: true, source: candidate };

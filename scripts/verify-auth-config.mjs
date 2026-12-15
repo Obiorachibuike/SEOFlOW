@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Production authentication configuration verification.
+ * Production authentication and database configuration verification.
  *
  * Reports only presence, length class and URL shape — NEVER a value. Safe to
  * run in CI, on a server, or locally against a production .env file.
@@ -12,7 +12,10 @@
  * Exit codes: 0 = ready, 1 = blocking problems, 0 with warnings otherwise.
  */
 
-import { existsSync } from "node:fs";
+import {
+  comparePooledAndDirectTargets,
+  parseDatabaseUrl
+} from "../src/db/connection-utils.mjs";
 
 function loadEnv() {
   try {
@@ -49,25 +52,30 @@ function checkAppUrl() {
   }
 }
 
-function checkDatabaseUrl() {
-  const raw = process.env.DATABASE_URL?.trim();
-  if (!raw) return { ok: false, code: "DATABASE_CONFIGURATION_ERROR", detail: "not set" };
-  try {
-    const url = new URL(raw);
-    if (!/^postgres(ql)?:$/.test(url.protocol)) {
-      return { ok: false, code: "DATABASE_CONFIGURATION_ERROR", detail: "must be a postgres:// or postgresql:// URL" };
-    }
-    // Host and database name are structural, not secrets; credentials are not read.
-    return {
-      ok: true,
-      hostPresent: url.hostname.length > 0,
-      databasePresent: url.pathname.replace(/^\//, "").length > 0,
-      sslmode: url.searchParams.get("sslmode") ?? "(driver default)",
-      poolerLike: /(pooler|pgbouncer|supabase|neon|railway|render)/i.test(url.hostname)
-    };
-  } catch {
-    return { ok: false, code: "DATABASE_CONFIGURATION_ERROR", detail: "not a valid URL" };
+function checkDatabaseEnvVar(envName, { requireDirect = false } = {}) {
+  const result = parseDatabaseUrl(process.env[envName], envName);
+  if (!result.ok) {
+    return { ok: false, code: result.code, envName, detail: result.reason };
   }
+  if (requireDirect && result.meta.isPooled) {
+    return {
+      ok: false,
+      code: "DATABASE_POOLER_INCOMPATIBLE",
+      envName,
+      detail: "must be a direct (unpooled) connection string without -pooler or PgBouncer",
+      hostKind: result.meta.hostKind
+    };
+  }
+  return {
+    ok: true,
+    envName,
+    hostKind: result.meta.hostKind,
+    databasePresent: result.meta.hasDatabaseName,
+    sslmode: result.meta.sslmode ?? "(driver default)",
+    isNeon: result.meta.isNeon,
+    isPooled: result.meta.isPooled,
+    parsed: result.parsed
+  };
 }
 
 function main() {
@@ -76,8 +84,23 @@ function main() {
   const secret = process.env.AUTH_SECRET?.trim() || process.env.SESSION_SECRET?.trim();
   const usingLegacySecret = !process.env.AUTH_SECRET?.trim() && present("SESSION_SECRET");
 
+  const runtimeDb = checkDatabaseEnvVar("DATABASE_URL");
+  const migrationDb = checkDatabaseEnvVar("DATABASE_URL_UNPOOLED", { requireDirect: true });
+  const targetMatch =
+    runtimeDb.ok && migrationDb.ok && runtimeDb.parsed && migrationDb.parsed
+      ? comparePooledAndDirectTargets(runtimeDb.parsed, migrationDb.parsed)
+      : null;
+
+  // Strip URL objects before serializing output.
+  const runtimeSummary = { ...runtimeDb };
+  delete runtimeSummary.parsed;
+  const migrationSummary = { ...migrationDb };
+  delete migrationSummary.parsed;
+
   const checks = {
-    database: checkDatabaseUrl(),
+    database: runtimeSummary,
+    migrationDatabase: migrationSummary,
+    ...(targetMatch ? { databaseTargetMatch: targetMatch } : {}),
     appUrl: checkAppUrl(),
     authSecret: {
       ok: Boolean(secret) && (secret?.length ?? 0) >= 32,
@@ -111,10 +134,27 @@ function main() {
 
   const blocking = [];
   if (!checks.database.ok) blocking.push({ area: "database", ...checks.database });
+  if (present("DATABASE_URL_UNPOOLED") && !checks.migrationDatabase.ok) {
+    blocking.push({ area: "migrationDatabase", ...checks.migrationDatabase });
+  }
+  if (targetMatch && !targetMatch.compatible) {
+    blocking.push({
+      area: "databaseTargetMatch",
+      code: "DATABASE_CONFIGURATION_ERROR",
+      detail: "DATABASE_URL and DATABASE_URL_UNPOOLED target different PostgreSQL endpoints or databases"
+    });
+  }
   if (!checks.appUrl.ok) blocking.push({ area: "appUrl", ...checks.appUrl });
   if (!checks.authSecret.ok) blocking.push({ area: "authSecret", ...checks.authSecret });
 
   const warnings = [];
+  if (!present("DATABASE_URL_UNPOOLED")) {
+    warnings.push({
+      area: "migrationDatabase",
+      code: "DATABASE_ENV_VAR_MISSING",
+      message: "DATABASE_URL_UNPOOLED is not set. Production Vercel releases (npm run db:release) require a direct Neon connection string."
+    });
+  }
   if (!checks.email.ok) {
     warnings.push({
       area: "email",

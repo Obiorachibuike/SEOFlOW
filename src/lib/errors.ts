@@ -20,11 +20,28 @@
  */
 
 import { randomUUID } from "node:crypto";
+import {
+  PG_DNS_CODES,
+  PG_SSL_CODES,
+  PG_PROTOCOL_CODES,
+  PG_POOLER_INCOMPATIBLE_SQLSTATES,
+  classifyDatabaseFailure,
+  collectErrorCauseChain,
+  extractErrorCodes,
+  isDrizzleErrorChain,
+  isSqlState as isSqlStateCode
+} from "@/db/connection-utils.mjs";
 
 export const ERROR_CODES = {
   // --- Database: configuration / connectivity / availability ---
   DATABASE_CONFIGURATION_ERROR: "DATABASE_CONFIGURATION_ERROR",
+  DATABASE_ENV_VAR_MISSING: "DATABASE_ENV_VAR_MISSING",
+  DATABASE_INVALID_URL: "DATABASE_INVALID_URL",
   DATABASE_CONNECTION_ERROR: "DATABASE_CONNECTION_ERROR",
+  DATABASE_DNS_ERROR: "DATABASE_DNS_ERROR",
+  DATABASE_SSL_ERROR: "DATABASE_SSL_ERROR",
+  DATABASE_PROTOCOL_ERROR: "DATABASE_PROTOCOL_ERROR",
+  DATABASE_POOLER_INCOMPATIBLE: "DATABASE_POOLER_INCOMPATIBLE",
   DATABASE_CONNECTION_TIMEOUT: "DATABASE_CONNECTION_TIMEOUT",
   DATABASE_TIMEOUT_ERROR: "DATABASE_TIMEOUT_ERROR",
   DATABASE_POOL_EXHAUSTED: "DATABASE_POOL_EXHAUSTED",
@@ -37,6 +54,7 @@ export const ERROR_CODES = {
   DATABASE_CONSTRAINT_ERROR: "DATABASE_CONSTRAINT_ERROR",
   DATABASE_QUERY_ERROR: "DATABASE_QUERY_ERROR",
   DATABASE_MIGRATION_ERROR: "DATABASE_MIGRATION_ERROR",
+  DATABASE_MIGRATION_HISTORY_MISSING: "DATABASE_MIGRATION_HISTORY_MISSING",
   // --- ORM (Drizzle) ---
   ORM_QUERY_ERROR: "ORM_QUERY_ERROR",
   ORM_CONFIGURATION_ERROR: "ORM_CONFIGURATION_ERROR",
@@ -176,12 +194,54 @@ export const ERROR_METADATA: Record<ErrorCode, ErrorMetadata> = {
     severity: "critical",
     action: "An administrator must review the database connection settings for this deployment."
   },
+  DATABASE_ENV_VAR_MISSING: {
+    category: "database",
+    statusCode: 500,
+    retryable: false,
+    severity: "critical",
+    action: "An administrator must configure the required PostgreSQL environment variable (DATABASE_URL or DATABASE_URL_UNPOOLED)."
+  },
+  DATABASE_INVALID_URL: {
+    category: "database",
+    statusCode: 500,
+    retryable: false,
+    severity: "critical",
+    action: "An administrator must provide a valid postgres:// or postgresql:// connection string."
+  },
   DATABASE_CONNECTION_ERROR: {
     category: "database",
     statusCode: 503,
     retryable: true,
     severity: "critical",
     action: TRY_AGAIN_LATER_ACTION
+  },
+  DATABASE_DNS_ERROR: {
+    category: "database",
+    statusCode: 503,
+    retryable: true,
+    severity: "critical",
+    action: "An administrator must verify the PostgreSQL hostname and DNS resolution for this deployment."
+  },
+  DATABASE_SSL_ERROR: {
+    category: "database",
+    statusCode: 503,
+    retryable: false,
+    severity: "critical",
+    action: "An administrator must verify PostgreSQL TLS/SSL settings (sslmode=verify-full or CA configuration)."
+  },
+  DATABASE_PROTOCOL_ERROR: {
+    category: "database",
+    statusCode: 503,
+    retryable: false,
+    severity: "critical",
+    action: "An administrator must inspect PostgreSQL protocol compatibility (SQLSTATE 08P01) and connection parameters."
+  },
+  DATABASE_POOLER_INCOMPATIBLE: {
+    category: "database",
+    statusCode: 500,
+    retryable: false,
+    severity: "critical",
+    action: "An administrator must use a direct PostgreSQL connection (DATABASE_URL_UNPOOLED) for migrations and remove pooler-incompatible startup parameters."
   },
   DATABASE_CONNECTION_TIMEOUT: {
     // Deprecated: superseded by DATABASE_TIMEOUT_ERROR. Retained so older logs
@@ -261,6 +321,13 @@ export const ERROR_METADATA: Record<ErrorCode, ErrorMetadata> = {
     retryable: false,
     severity: "critical",
     action: "An administrator must review and re-run the database migrations."
+  },
+  DATABASE_MIGRATION_HISTORY_MISSING: {
+    category: "database",
+    statusCode: 500,
+    retryable: false,
+    severity: "critical",
+    action: "An administrator must run database migrations against the direct connection (DATABASE_URL_UNPOOLED) to initialize migration history."
   },
   ORM_QUERY_ERROR: {
     category: "orm",
@@ -567,8 +634,20 @@ function actionForCode(code: ErrorCode): string {
 export const PUBLIC_MESSAGES: Record<ErrorCode, string> = {
   DATABASE_CONFIGURATION_ERROR:
     "SEOFlow cannot reach its database because the connection configuration is incomplete or invalid.",
+  DATABASE_ENV_VAR_MISSING:
+    "SEOFlow cannot reach its database because a required database environment variable is missing.",
+  DATABASE_INVALID_URL:
+    "SEOFlow cannot reach its database because the configured database connection string is invalid.",
   DATABASE_CONNECTION_ERROR:
     "SEOFlow cannot connect to its database. The database may be temporarily unavailable or its connection configuration may be incorrect.",
+  DATABASE_DNS_ERROR:
+    "SEOFlow cannot resolve its database host address. The database endpoint may be misconfigured or temporarily unreachable.",
+  DATABASE_SSL_ERROR:
+    "SEOFlow could not establish a verified encrypted TLS connection with its database.",
+  DATABASE_PROTOCOL_ERROR:
+    "The database connection failed due to a PostgreSQL wire protocol violation.",
+  DATABASE_POOLER_INCOMPATIBLE:
+    "The database operation is incompatible with the configured PostgreSQL connection pooler.",
   DATABASE_CONNECTION_TIMEOUT: "The database took too long to respond. Please try again shortly.",
   DATABASE_TIMEOUT_ERROR: "The database request timed out. Please try again shortly.",
   DATABASE_POOL_EXHAUSTED:
@@ -589,6 +668,8 @@ export const PUBLIC_MESSAGES: Record<ErrorCode, string> = {
     "A database operation failed. The system recorded diagnostic information for investigation.",
   DATABASE_MIGRATION_ERROR:
     "The database could not be upgraded to the expected schema. An administrator must review the migrations.",
+  DATABASE_MIGRATION_HISTORY_MISSING:
+    "The database migration history table is missing. Database migrations have not been initialized.",
   ORM_QUERY_ERROR:
     "SEOFlow encountered an error while executing a database query. Diagnostic information was recorded for investigation.",
   ORM_CONFIGURATION_ERROR:
@@ -641,14 +722,14 @@ export const PUBLIC_MESSAGES: Record<ErrorCode, string> = {
 
 /** PostgreSQL connection-class SQLSTATEs plus Node network error codes. */
 const PG_CONNECTION_CODES = new Set([
-  "08000", "08001", "08003", "08004", "08006", "08007", "08P01",
-  "ECONNREFUSED", "ECONNRESET", "ENOTFOUND", "EAI_AGAIN", "EPIPE", "ENETUNREACH", "EHOSTUNREACH",
+  "08000", "08001", "08003", "08004", "08006", "08007",
+  "ECONNREFUSED", "ECONNRESET", "EPIPE", "ENETUNREACH", "EHOSTUNREACH", "ENETDOWN", "EHOSTDOWN",
   "57P01", "57P02", "57P03"
 ]);
 /** Database does not exist. */
 const PG_CONFIGURATION_CODES = new Set(["3D000"]);
-/** Query cancellation / statement timeout / connect timeout. */
-const PG_TIMEOUT_CODES = new Set(["ETIMEDOUT", "CONNECT_TIMEOUT", "57014", "57P05"]);
+/** Query cancellation / statement timeout / connect timeout / lock timeout. */
+const PG_TIMEOUT_CODES = new Set(["ETIMEDOUT", "CONNECT_TIMEOUT", "57014", "57P05", "55P03"]);
 const PG_POOL_CODES = new Set(["53300", "53400"]);
 /** 28P01 invalid password, 28000 invalid authorization specification. */
 const PG_AUTHENTICATION_CODES = new Set(["28P01", "28000"]);
@@ -662,16 +743,13 @@ const PG_SCHEMA_CODES = new Set([
 ]);
 const PG_CONSTRAINT_CODES = new Set(["23502", "23503", "23505", "23514", "23P01"]);
 
-const MAX_CAUSE_DEPTH = 6;
-
 /**
  * True when `code` is a PostgreSQL SQLSTATE rather than a Node/system errno
  * code. SQLSTATEs are five characters whose class is a two-digit group or one
  * of the PostgreSQL-specific prefixes (XX internal error, P0 PL/pgSQL).
  */
 export function isSqlState(code: string): boolean {
-  if (!/^[0-9A-Z]{5}$/.test(code)) return false;
-  return /^[0-9]{2}/.test(code) || /^(XX|P0)/.test(code);
+  return isSqlStateCode(code);
 }
 
 /**
@@ -680,24 +758,12 @@ export function isSqlState(code: string): boolean {
  * a nested object rather than the thrown value itself.
  */
 export function errorCauseChain(error: unknown): unknown[] {
-  const chain: unknown[] = [];
-  let current: unknown = error;
-  for (let depth = 0; depth < MAX_CAUSE_DEPTH && current !== undefined && current !== null; depth += 1) {
-    chain.push(current);
-    if (typeof current !== "object") break;
-    const candidate = current as { cause?: unknown; originalError?: unknown; driverError?: unknown };
-    current = candidate.cause ?? candidate.originalError ?? candidate.driverError;
-  }
-  return chain;
+  return collectErrorCauseChain(error);
 }
 
 /** First SQLSTATE / driver code found on the error or its cause chain. */
 export function findPgErrorCode(error: unknown): string | undefined {
-  for (const item of errorCauseChain(error)) {
-    const code = (item as { code?: unknown } | null | undefined)?.code;
-    if (typeof code === "string" && code.length > 0) return code;
-  }
-  return undefined;
+  return extractErrorCodes(error).primaryCode;
 }
 
 function combinedMessage(error: unknown): string {
@@ -709,13 +775,7 @@ function combinedMessage(error: unknown): string {
 
 /** Drizzle's own error classes (e.g. DrizzleQueryError) and other ORM wrappers. */
 export function isDrizzleError(error: unknown): boolean {
-  for (const item of errorCauseChain(error)) {
-    const name = (item as { name?: unknown } | null | undefined)?.name;
-    if (typeof name === "string" && /^(Drizzle(Query)?Error|QueryFailedError|PgQueryError)$/.test(name)) {
-      return true;
-    }
-  }
-  return /failed query:/i.test(combinedMessage(error));
+  return isDrizzleErrorChain(error);
 }
 
 function looksLikeTimeout(error: unknown): boolean {
@@ -733,13 +793,25 @@ function looksLikeMissingColumn(error: unknown): boolean {
 }
 
 function looksLikeDatabaseAuthenticationFailure(error: unknown): boolean {
-  return /(password authentication failed|no pg_hba\.conf entry|role "[^"]+" does not exist|authentication failed for user)/i.test(
+  return /(password authentication failed|no pg_hba\.conf entry|role "[^"]+" does not exist|authentication failed for user|sasl authentication failed)/i.test(
     combinedMessage(error)
   );
 }
 
 function looksLikePoolExhaustion(error: unknown): boolean {
-  return /(too many clients already|too many connections|remaining connection slots)/i.test(
+  return /(too many clients already|too many connections|remaining connection slots|no more connections allowed)/i.test(
+    combinedMessage(error)
+  );
+}
+
+function looksLikeSslOrTlsError(error: unknown): boolean {
+  return /(server does not support ssl|ssl connection is required|self[- ]signed certificate|unable to verify the first certificate|unable to get local issuer certificate|certificate has expired|hostname\/ip does not match certificate|tls handshake|ssl\/tls)/i.test(
+    combinedMessage(error)
+  );
+}
+
+function looksLikePoolerIncompatibility(error: unknown): boolean {
+  return /(unsupported startup parameter|pgbouncer|please use unpooled connection|in transaction pooling mode|prepared statement "[^"]+" (already exists|does not exist))/i.test(
     combinedMessage(error)
   );
 }
@@ -756,10 +828,16 @@ function looksLikeSchemaMismatch(error: unknown): boolean {
 
 export function isDatabaseError(error: unknown): boolean {
   if (isAppError(error)) return error.code.startsWith("DATABASE_") || error.code.startsWith("ORM_");
-  const code = findPgErrorCode(error);
+  const { sqlState, driverCode } = extractErrorCodes(error);
+  const code = sqlState ?? driverCode;
   if (code) {
     return (
       PG_CONNECTION_CODES.has(code) ||
+      PG_DNS_CODES.has(code) ||
+      PG_SSL_CODES.has(code) ||
+      /^ERR_(TLS|SSL)_/.test(code) ||
+      PG_PROTOCOL_CODES.has(code) ||
+      PG_POOLER_INCOMPATIBLE_SQLSTATES.has(code) ||
       PG_TIMEOUT_CODES.has(code) ||
       PG_POOL_CODES.has(code) ||
       PG_AUTHENTICATION_CODES.has(code) ||
@@ -769,7 +847,7 @@ export function isDatabaseError(error: unknown): boolean {
       PG_SCHEMA_CODES.has(code) ||
       PG_CONFIGURATION_CODES.has(code) ||
       PG_CONSTRAINT_CODES.has(code) ||
-      /^(08|57|42|23|22|21|40)/.test(code)
+      isSqlState(code)
     );
   }
   return (
@@ -778,6 +856,8 @@ export function isDatabaseError(error: unknown): boolean {
     looksLikeMissingColumn(error) ||
     looksLikeDatabaseAuthenticationFailure(error) ||
     looksLikePoolExhaustion(error) ||
+    looksLikeSslOrTlsError(error) ||
+    looksLikePoolerIncompatibility(error) ||
     looksLikeSchemaMismatch(error) ||
     isDrizzleError(error)
   );
@@ -787,93 +867,24 @@ type Classification = { code: ErrorCode; retryable?: boolean; details?: Record<s
 
 /**
  * Map database evidence (SQLSTATE, driver code, ORM error) to a specific error
- * code. Returns null when there is no reliable evidence.
- *
- * `flavour` controls how missing tables/columns are reported:
- * - "auth": 42P01 => DATABASE_TABLE_MISSING, 42703 => DATABASE_COLUMN_MISSING
- * - "schema": both => DATABASE_SCHEMA_ERROR (used by schema health checks)
+ * code using the centralized database classifier. Returns null when there is no
+ * reliable database evidence (e.g., an unrelated SMTP or application error).
  */
-function classifyDatabaseEvidence(error: unknown, flavour: "auth" | "schema" = "auth"): Classification | null {
-  const code = findPgErrorCode(error);
-
-  if (looksLikeSchemaMismatch(error)) return { code: ERROR_CODES.DATABASE_SCHEMA_ERROR };
-  if (code && PG_TABLE_MISSING_CODES.has(code)) {
-    return {
-      code: flavour === "auth" ? ERROR_CODES.DATABASE_TABLE_MISSING : ERROR_CODES.DATABASE_SCHEMA_ERROR,
-      details: { pgCode: code, reason: "undefined_table" }
-    };
-  }
-  if (code && PG_COLUMN_MISSING_CODES.has(code)) {
-    return {
-      code: flavour === "auth" ? ERROR_CODES.DATABASE_COLUMN_MISSING : ERROR_CODES.DATABASE_SCHEMA_ERROR,
-      details: { pgCode: code, reason: "undefined_column" }
-    };
-  }
-  if ((code && PG_TIMEOUT_CODES.has(code)) || looksLikeTimeout(error)) {
-    return {
-      code: ERROR_CODES.DATABASE_TIMEOUT_ERROR,
-      retryable: true,
-      details: code ? { pgCode: code, reason: "timeout" } : { reason: "timeout" }
-    };
-  }
-  if ((code && PG_POOL_CODES.has(code)) || looksLikePoolExhaustion(error)) {
-    return {
-      code: ERROR_CODES.DATABASE_POOL_EXHAUSTED,
-      retryable: true,
-      details: code ? { pgCode: code, reason: "pool_exhausted" } : { reason: "pool_exhausted" }
-    };
-  }
-  if ((code && PG_AUTHENTICATION_CODES.has(code)) || looksLikeDatabaseAuthenticationFailure(error)) {
-    return {
-      code: ERROR_CODES.DATABASE_AUTHENTICATION_ERROR,
-      details: code ? { pgCode: code, reason: "database_authentication" } : { reason: "database_authentication" }
-    };
-  }
-  if (code && PG_PERMISSION_CODES.has(code)) {
-    return { code: ERROR_CODES.DATABASE_PERMISSION_ERROR, details: { pgCode: code, reason: "insufficient_privilege" } };
-  }
-  if (code && PG_CONFIGURATION_CODES.has(code)) {
-    return { code: ERROR_CODES.DATABASE_CONFIGURATION_ERROR, details: { pgCode: code, reason: "invalid_catalog_name" } };
-  }
-  if (code && PG_SCHEMA_CODES.has(code)) {
-    return { code: ERROR_CODES.DATABASE_SCHEMA_ERROR, details: { pgCode: code, reason: "schema_object_missing" } };
-  }
-  if (code && PG_CONNECTION_CODES.has(code)) {
-    return {
-      code: ERROR_CODES.DATABASE_CONNECTION_ERROR,
-      retryable: true,
-      details: { pgCode: code, reason: "connection" }
-    };
-  }
-  if (code && PG_CONSTRAINT_CODES.has(code)) {
-    return {
-      code: ERROR_CODES.DATABASE_CONSTRAINT_ERROR,
-      retryable: false,
-      details: { pgCode: code, reason: "constraint_violation" }
-    };
-  }
-  if (looksLikeMissingTable(error)) {
-    return {
-      code: flavour === "auth" ? ERROR_CODES.DATABASE_TABLE_MISSING : ERROR_CODES.DATABASE_SCHEMA_ERROR,
-      details: { reason: "undefined_table" }
-    };
-  }
-  if (looksLikeMissingColumn(error)) {
-    return {
-      code: flavour === "auth" ? ERROR_CODES.DATABASE_COLUMN_MISSING : ERROR_CODES.DATABASE_SCHEMA_ERROR,
-      details: { reason: "undefined_column" }
-    };
-  }
-  // Any other SQLSTATE is a PostgreSQL error. Node/system driver codes such as
-  // EAUTH, EACCES or ENOENT share the 5-character shape but are not SQLSTATEs
-  // (a SQLSTATE class is a digit pair or a PostgreSQL-specific XX/P0 prefix).
-  if (code && isSqlState(code)) {
-    return { code: ERROR_CODES.DATABASE_QUERY_ERROR, details: { pgCode: code } };
-  }
-  if (isDrizzleError(error)) {
-    return { code: ERROR_CODES.ORM_QUERY_ERROR, details: { reason: "orm_query" } };
-  }
-  return null;
+function classifyDatabaseEvidence(error: unknown, operation = "database"): Classification | null {
+  if (!isDatabaseError(error)) return null;
+  const classified = classifyDatabaseFailure(error, { operation, context: "runtime" });
+  const mappedCode = (classified.code in ERROR_CODES ? classified.code : ERROR_CODES.DATABASE_QUERY_ERROR) as ErrorCode;
+  const pgCode = classified.sqlState ?? classified.driverCode;
+  return {
+    code: mappedCode,
+    retryable: classified.retryable,
+    details: {
+      ...(pgCode ? { pgCode } : {}),
+      ...(classified.sqlState ? { sqlState: classified.sqlState } : {}),
+      ...(classified.driverCode ? { driverCode: classified.driverCode } : {}),
+      ...classified.diagnostics
+    }
+  };
 }
 
 /**
@@ -889,7 +900,7 @@ function refineClassifiedError(error: AppError, operation: string): AppError {
   ) {
     return error;
   }
-  const evidence = classifyDatabaseEvidence(error, "auth");
+  const evidence = classifyDatabaseEvidence(error.cause ?? error, operation);
   if (!evidence || evidence.code === error.code) return error;
   return new AppError(evidence.code, PUBLIC_MESSAGES[evidence.code], {
     operation,
@@ -904,7 +915,7 @@ function refineClassifiedError(error: AppError, operation: string): AppError {
 export function classifyDatabaseError(error: unknown, operation = "database"): AppError {
   if (isAppError(error)) return error;
 
-  const evidence = classifyDatabaseEvidence(error, "schema");
+  const evidence = classifyDatabaseEvidence(error, operation);
   if (evidence) {
     return new AppError(evidence.code, PUBLIC_MESSAGES[evidence.code], {
       operation,
@@ -955,7 +966,7 @@ export function classifyAuthError(
     return refined;
   }
 
-  const evidence = classifyDatabaseEvidence(error, "auth");
+  const evidence = classifyDatabaseEvidence(error, operation);
   if (evidence) {
     return new AppError(evidence.code, PUBLIC_MESSAGES[evidence.code], {
       operation,

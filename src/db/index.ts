@@ -1,8 +1,13 @@
 /**
- * PostgreSQL connection management for SEOFlow.
+ * PostgreSQL runtime connection management for SEOFlow.
  *
  * Production-grade behavior:
- * - DATABASE_URL is validated lazily (never throws at module import time).
+ * - Runtime queries always use `DATABASE_URL` (Neon pooled `-pooler` endpoint
+ *   in production). Runtime never falls back to `DATABASE_URL_UNPOOLED`, which
+ *   is reserved for schema migrations and Drizzle Kit DDL operations.
+ * - DATABASE_URL is validated lazily (never throws at module import time) and
+ *   distinguishes missing env vars (`DATABASE_ENV_VAR_MISSING`) from malformed
+ *   connection strings (`DATABASE_INVALID_URL`).
  * - All SEOFlow tables and enums live inside the dedicated `seoflow` PostgreSQL
  *   schema (explicitly qualified in every Drizzle query), preventing collisions
  *   on shared PostgreSQL instances and removing any reliance on startup
@@ -11,18 +16,26 @@
  * - A single shared connection pool is reused per runtime (per serverless
  *   container / long-running process). It is never created per request and
  *   never closed after a request.
- * - TLS is configured securely: an `sslmode` in the connection string is
- *   honored by the `pg` driver; otherwise production defaults to verified
- *   certificates. `DATABASE_SSL=no-verify` is an explicit, documented escape
- *   hatch — never the default.
- * - Failures are classified into stable error codes with reference IDs
- *   (see src/lib/errors.ts) and logged with sanitized context.
+ * - TLS is configured securely via `src/db/connection-utils.mjs`: aliased
+ *   `sslmode` values (`prefer`/`require`/`verify-ca`) are normalized to
+ *   `verify-full` (eliminating `pg-connection-string` deprecation warnings and
+ *   maintaining strict certificate + hostname verification), and URL SSL params
+ *   are stripped when `DATABASE_CA_CERT` or `DATABASE_SSL` overrides are active
+ *   so `pg` cannot silently overwrite `config.ssl`.
+ * - Failures are classified into stable error codes with preserved SQLSTATEs
+ *   and unique reference IDs (see src/lib/errors.ts) and logged with sanitized
+ *   context.
  */
 
 import { Pool, type PoolConfig } from "pg";
 import { drizzle, type NodePgDatabase } from "drizzle-orm/node-postgres";
 import * as schema from "./schema";
 import { SEOFLOW_DB_SCHEMA } from "./schema";
+import {
+  prepareConnectionUrlAndSsl,
+  resolveRuntimeDatabaseUrl,
+  resolveSslOnly
+} from "./connection-utils.mjs";
 import { logger, errorDiagnostics } from "@/lib/logger";
 import {
   AppError,
@@ -53,102 +66,34 @@ export type DatabaseConfigResult =
 
 /** Validate DATABASE_URL without throwing. Safe to call anywhere. */
 export function resolveDatabaseConfig(): DatabaseConfigResult {
-  const raw = process.env.DATABASE_URL;
-  const connectionString = raw?.trim();
-
-  if (!connectionString) {
-    return {
-      ok: false,
-      error: new AppError(ERROR_CODES.DATABASE_CONFIGURATION_ERROR, PUBLIC_MESSAGES.DATABASE_CONFIGURATION_ERROR, {
-        operation: "database.config",
-        category: "configuration",
-        retryable: false,
-        details: { reason: "DATABASE_URL is not set" }
-      })
-    };
+  const resolved = resolveRuntimeDatabaseUrl(process.env);
+  if (resolved.ok) {
+    return { ok: true, connectionString: resolved.connectionString };
   }
-
-  let parsed: URL;
-  try {
-    parsed = new URL(connectionString);
-  } catch {
-    return {
-      ok: false,
-      error: new AppError(ERROR_CODES.DATABASE_CONFIGURATION_ERROR, PUBLIC_MESSAGES.DATABASE_CONFIGURATION_ERROR, {
-        operation: "database.config",
-        category: "configuration",
-        retryable: false,
-        details: { reason: "DATABASE_URL could not be parsed" }
-      })
-    };
-  }
-
-  if (parsed.protocol !== "postgres:" && parsed.protocol !== "postgresql:") {
-    return {
-      ok: false,
-      error: new AppError(ERROR_CODES.DATABASE_CONFIGURATION_ERROR, PUBLIC_MESSAGES.DATABASE_CONFIGURATION_ERROR, {
-        operation: "database.config",
-        category: "configuration",
-        retryable: false,
-        details: { reason: "DATABASE_URL must use the postgres:// or postgresql:// protocol" }
-      })
-    };
-  }
-
-  if (!parsed.hostname) {
-    return {
-      ok: false,
-      error: new AppError(ERROR_CODES.DATABASE_CONFIGURATION_ERROR, PUBLIC_MESSAGES.DATABASE_CONFIGURATION_ERROR, {
-        operation: "database.config",
-        category: "configuration",
-        retryable: false,
-        details: { reason: "DATABASE_URL is missing a host" }
-      })
-    };
-  }
-
-  return { ok: true, connectionString };
+  const code: ErrorCode =
+    resolved.code === ERROR_CODES.DATABASE_ENV_VAR_MISSING
+      ? ERROR_CODES.DATABASE_ENV_VAR_MISSING
+      : resolved.code === ERROR_CODES.DATABASE_INVALID_URL
+        ? ERROR_CODES.DATABASE_INVALID_URL
+        : ERROR_CODES.DATABASE_CONFIGURATION_ERROR;
+  return {
+    ok: false,
+    error: new AppError(code, PUBLIC_MESSAGES[code], {
+      operation: "database.config",
+      retryable: false,
+      details: {
+        envName: resolved.envName,
+        reason: resolved.reason
+      }
+    })
+  };
 }
 
 type SslSetting = PoolConfig["ssl"] | undefined;
 
 /** Resolve the TLS configuration. Never downgrades security silently. */
 export function resolveSsl(connectionString: string): SslSetting {
-  const override = process.env.DATABASE_SSL?.trim().toLowerCase();
-
-  if (override === "disable") {
-    // Explicit operator choice (e.g. a private socket/VPC deployment).
-    return false;
-  }
-  if (override === "no-verify") {
-    // Explicit escape hatch for providers whose certificate chain cannot be
-    // verified from the runtime. Never the default.
-    return { rejectUnauthorized: false };
-  }
-
-  const caCert = process.env.DATABASE_CA_CERT?.trim();
-  if (caCert) {
-    return { ca: caCert, rejectUnauthorized: true };
-  }
-
-  let sslmode: string | null = null;
-  try {
-    sslmode = new URL(connectionString).searchParams.get("sslmode");
-  } catch {
-    sslmode = null;
-  }
-
-  // An explicit sslmode in the connection string is honored by the driver
-  // (pg-connection-string). Do not override the operator's choice.
-  if (sslmode) {
-    return undefined;
-  }
-
-  // Production default: verify the provider certificate chain.
-  if (process.env.NODE_ENV === "production") {
-    return { rejectUnauthorized: true };
-  }
-  return undefined;
+  return resolveSslOnly(connectionString, process.env);
 }
 
 function parsePoolMax(isProduction: boolean): number {
@@ -171,9 +116,9 @@ function parseConnectionTimeout(): number {
 
 /**
  * Bound how long any single query may wait on the client (default 15s, override
- * with DATABASE_QUERY_TIMEOUT_MS). Enforced client-side in `pg` rather than as
- * a PostgreSQL StartupMessage parameter so PgBouncer / Neon `-pooler` endpoints
- * never reject connections with SQLSTATE 08P01.
+ * with DATABASE_QUERY_TIMEOUT_MS). Enforced client-side via `query_timeout` in
+ * `pg` rather than as a PostgreSQL StartupMessage parameter so PgBouncer / Neon
+ * `-pooler` endpoints never reject connections with SQLSTATE 08P01.
  */
 function parseQueryTimeout(): number {
   const raw = process.env.DATABASE_QUERY_TIMEOUT_MS?.trim();
@@ -186,14 +131,20 @@ function parseQueryTimeout(): number {
 
 export function buildPoolConfig(connectionString: string): PoolConfig {
   const isProduction = process.env.NODE_ENV === "production";
+  const prepared = prepareConnectionUrlAndSsl(connectionString, process.env);
   return {
-    connectionString,
+    connectionString: prepared.connectionString,
+    // Do NOT send `statement_timeout` or `-c search_path=...` via `options`
+    // in the PostgreSQL StartupMessage: PgBouncer transaction pooling (Neon's
+    // `-pooler` endpoint) rejects unsupported startup parameters with SQLSTATE
+    // `08P01`. Client-side `query_timeout` enforces query bounds safely across
+    // both pooled and direct endpoints.
     max: parsePoolMax(isProduction),
     idleTimeoutMillis: 30_000,
     connectionTimeoutMillis: parseConnectionTimeout(),
     query_timeout: parseQueryTimeout(),
     allowExitOnIdle: true,
-    ssl: resolveSsl(connectionString)
+    ...(prepared.ssl !== undefined ? { ssl: prepared.ssl } : {})
   };
 }
 
@@ -292,7 +243,11 @@ export async function checkDatabaseHealth(timeoutMs = 5_000): Promise<DatabaseHe
     return { ok: true, latencyMs: Date.now() - started };
   } catch (error) {
     const classified = classifyDatabaseError(error, "database.health");
-    if (classified.code !== ERROR_CODES.DATABASE_CONFIGURATION_ERROR) {
+    if (
+      classified.code !== ERROR_CODES.DATABASE_CONFIGURATION_ERROR &&
+      classified.code !== ERROR_CODES.DATABASE_ENV_VAR_MISSING &&
+      classified.code !== ERROR_CODES.DATABASE_INVALID_URL
+    ) {
       logger.error("DATABASE_HEALTH_CHECK_FAILED", {
         operation: "database.health",
         code: classified.code,
@@ -428,6 +383,7 @@ export async function checkAuthSchema(): Promise<AuthSchemaResult> {
     const migrationRequired =
       classified.code === ERROR_CODES.DATABASE_TABLE_MISSING ||
       classified.code === ERROR_CODES.DATABASE_COLUMN_MISSING ||
+      classified.code === ERROR_CODES.DATABASE_MIGRATION_HISTORY_MISSING ||
       classified.code === ERROR_CODES.DATABASE_SCHEMA_ERROR;
     logger.error("DATABASE_SCHEMA_CHECK_FAILED", {
       operation: "database.schema",

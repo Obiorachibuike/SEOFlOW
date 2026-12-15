@@ -65,30 +65,38 @@ afterEach(() => {
 });
 
 describe("resolveDatabaseConfig", () => {
-  it("fails with DATABASE_CONFIGURATION_ERROR when DATABASE_URL is missing", async () => {
+  it("fails with DATABASE_ENV_VAR_MISSING when DATABASE_URL is missing", async () => {
     const { resolveDatabaseConfig } = await importDb();
     const result = resolveDatabaseConfig();
     expect(result.ok).toBe(false);
     if (!result.ok) {
-      expect(result.error.code).toBe("DATABASE_CONFIGURATION_ERROR");
+      expect(result.error.code).toBe("DATABASE_ENV_VAR_MISSING");
       expect(result.error.referenceId).toMatch(/^[0-9a-f-]{36}$/);
     }
   });
 
-  it("fails with DATABASE_CONFIGURATION_ERROR when DATABASE_URL is not a URL", async () => {
+  it("never silently falls back to DATABASE_URL_UNPOOLED for runtime connections", async () => {
+    process.env.DATABASE_URL_UNPOOLED = "postgresql://u:p@ep-direct.us-east-2.aws.neon.tech/neondb?sslmode=verify-full";
+    const { resolveDatabaseConfig } = await importDb();
+    const result = resolveDatabaseConfig();
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error.code).toBe("DATABASE_ENV_VAR_MISSING");
+  });
+
+  it("fails with DATABASE_INVALID_URL when DATABASE_URL is not a URL", async () => {
     process.env.DATABASE_URL = "not-a-connection-string";
     const { resolveDatabaseConfig } = await importDb();
     const result = resolveDatabaseConfig();
     expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.error.code).toBe("DATABASE_CONFIGURATION_ERROR");
+    if (!result.ok) expect(result.error.code).toBe("DATABASE_INVALID_URL");
   });
 
-  it("rejects non-PostgreSQL protocols", async () => {
+  it("rejects non-PostgreSQL protocols with DATABASE_INVALID_URL", async () => {
     process.env.DATABASE_URL = "mysql://u:p@localhost:3306/db";
     const { resolveDatabaseConfig } = await importDb();
     const result = resolveDatabaseConfig();
     expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.error.code).toBe("DATABASE_CONFIGURATION_ERROR");
+    if (!result.ok) expect(result.error.code).toBe("DATABASE_INVALID_URL");
   });
 
   it("accepts postgres:// and postgresql:// URLs", async () => {
@@ -109,19 +117,25 @@ describe("buildPoolConfig / TLS resolution", () => {
     expect(config.ssl).toEqual({ rejectUnauthorized: true });
   });
 
-  it("leaves ssl undefined when the connection string carries sslmode (driver handles it)", async () => {
+  it("leaves ssl undefined and normalizes sslmode=require to verify-full to prevent pg-connection-string warnings", async () => {
     vi.stubEnv("NODE_ENV", "production");
-    process.env.DATABASE_URL = "postgres://u:p@db.internal:5432/db?sslmode=require";
-    const { resolveSsl } = await importDb();
+    process.env.DATABASE_URL = "postgres://u:p@ep-test-pooler.us-east-2.aws.neon.tech/neondb?sslmode=require&channel_binding=require";
+    const { resolveSsl, buildPoolConfig } = await importDb();
     expect(resolveSsl(process.env.DATABASE_URL)).toBeUndefined();
+    const config = buildPoolConfig(process.env.DATABASE_URL);
+    expect(config.ssl).toBeUndefined();
+    expect(new URL(config.connectionString!).searchParams.get("sslmode")).toBe("verify-full");
   });
 
-  it("honors explicit DATABASE_SSL=no-verify as an opt-in escape hatch", async () => {
+  it("honors explicit DATABASE_SSL=no-verify as an opt-in escape hatch and strips conflicting URL sslmode", async () => {
     vi.stubEnv("NODE_ENV", "production");
     process.env.DATABASE_SSL = "no-verify";
-    process.env.DATABASE_URL = "postgres://u:p@db.internal:5432/db";
-    const { resolveSsl } = await importDb();
+    process.env.DATABASE_URL = "postgres://u:p@db.internal:5432/db?sslmode=require";
+    const { resolveSsl, buildPoolConfig } = await importDb();
     expect(resolveSsl(process.env.DATABASE_URL)).toEqual({ rejectUnauthorized: false });
+    const config = buildPoolConfig(process.env.DATABASE_URL);
+    expect(config.ssl).toEqual({ rejectUnauthorized: false });
+    expect(new URL(config.connectionString!).searchParams.has("sslmode")).toBe(false);
   });
 
   it("honors DATABASE_SSL=disable for private-network deployments", async () => {
@@ -130,18 +144,21 @@ describe("buildPoolConfig / TLS resolution", () => {
     expect(resolveSsl("postgres://u:p@localhost:5432/db")).toBe(false);
   });
 
-  it("uses DATABASE_CA_CERT for verified TLS with a private CA", async () => {
+  it("uses DATABASE_CA_CERT for verified TLS with a private CA and strips conflicting URL sslmode", async () => {
     process.env.DATABASE_CA_CERT = "-----BEGIN CERTIFICATE-----\nfake\n-----END CERTIFICATE-----";
-    const { resolveSsl } = await importDb();
-    expect(resolveSsl("postgres://u:p@db.internal:5432/db")).toEqual({
+    const { resolveSsl, buildPoolConfig } = await importDb();
+    expect(resolveSsl("postgres://u:p@db.internal:5432/db?sslmode=require")).toEqual({
       ca: process.env.DATABASE_CA_CERT,
       rejectUnauthorized: true
     });
+    const config = buildPoolConfig("postgres://u:p@db.internal:5432/db?sslmode=require");
+    expect(config.ssl).toEqual({ ca: process.env.DATABASE_CA_CERT, rejectUnauthorized: true });
+    expect(new URL(config.connectionString!).searchParams.has("sslmode")).toBe(false);
   });
 
-  it("applies serverless-friendly pool sizing and avoids PgBouncer-incompatible startup parameters", async () => {
+  it("applies serverless-friendly pool sizing and omits PgBouncer-incompatible startup parameters", async () => {
     vi.stubEnv("NODE_ENV", "production");
-    process.env.DATABASE_URL = "postgres://u:p@ep-example-pooler.us-east-1.aws.neon.tech:5432/neondb?sslmode=require";
+    process.env.DATABASE_URL = "postgres://u:p@ep-test-pooler.us-east-2.aws.neon.tech:5432/neondb?sslmode=verify-full";
     const { buildPoolConfig, SEOFLOW_DB_SCHEMA } = await importDb();
     const config = buildPoolConfig(process.env.DATABASE_URL);
     expect(SEOFLOW_DB_SCHEMA).toBe("seoflow");
@@ -149,16 +166,18 @@ describe("buildPoolConfig / TLS resolution", () => {
     expect(config.connectionTimeoutMillis).toBe(5000);
     expect(config.query_timeout).toBe(15000);
     expect(config.allowExitOnIdle).toBe(true);
+    // Must never send `options` or `statement_timeout` in StartupMessage (PgBouncer rejects them with 08P01).
     expect(config.options).toBeUndefined();
     expect(config.statement_timeout).toBeUndefined();
   });
 
-  it("does not inject startup options that break pooled PostgreSQL proxies", async () => {
-    process.env.DATABASE_URL = "postgres://u:p@localhost:5432/db";
+  it("preserves operator URL options in connectionString without injecting startup options", async () => {
+    process.env.DATABASE_URL = "postgres://u:p@ep-test-pooler.us-east-2.aws.neon.tech/neondb?options=endpoint%3Dep-test";
     const { buildPoolConfig } = await importDb();
     const config = buildPoolConfig(process.env.DATABASE_URL);
     expect(config.options).toBeUndefined();
     expect(config.statement_timeout).toBeUndefined();
+    expect(new URL(config.connectionString!).searchParams.get("options")).toBe("endpoint=ep-test");
   });
 
   it("validates PG_POOL_MAX and DATABASE_CONNECTION_TIMEOUT_MS overrides", async () => {
@@ -179,13 +198,13 @@ describe("buildPoolConfig / TLS resolution", () => {
 });
 
 describe("getPool", () => {
-  it("throws AppError DATABASE_CONFIGURATION_ERROR (not a bare Error) when unconfigured", async () => {
+  it("throws AppError DATABASE_ENV_VAR_MISSING (not a bare Error) when unconfigured", async () => {
     const { getPool } = await importDb();
     try {
       getPool();
       expect.unreachable("getPool should have thrown");
     } catch (error) {
-      expect((error as { code?: string }).code).toBe("DATABASE_CONFIGURATION_ERROR");
+      expect((error as { code?: string }).code).toBe("DATABASE_ENV_VAR_MISSING");
       expect((error as { referenceId?: string }).referenceId).toMatch(/^[0-9a-f-]{36}$/);
     }
   });
@@ -221,13 +240,13 @@ describe("checkDatabaseHealth", () => {
     }
   });
 
-  it("returns DATABASE_SCHEMA_ERROR when auth tables are missing", async () => {
+  it("returns DATABASE_TABLE_MISSING when auth tables are missing", async () => {
     process.env.DATABASE_URL = "postgres://u:p@localhost:5432/db";
     MockPool.nextQueryError = Object.assign(new Error('relation "user" does not exist'), { code: "42P01" });
     const { checkDatabaseHealth } = await importDb();
     const result = await checkDatabaseHealth();
     expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.code).toBe("DATABASE_SCHEMA_ERROR");
+    if (!result.ok) expect(result.code).toBe("DATABASE_TABLE_MISSING");
   });
 
   it("never throws when the pool itself cannot be created", async () => {
@@ -235,7 +254,7 @@ describe("checkDatabaseHealth", () => {
     const { checkDatabaseHealth } = await importDb();
     const result = await checkDatabaseHealth();
     expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.code).toBe("DATABASE_CONFIGURATION_ERROR");
+    if (!result.ok) expect(result.code).toBe("DATABASE_ENV_VAR_MISSING");
   });
 });
 

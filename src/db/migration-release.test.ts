@@ -12,11 +12,20 @@ import {
 const execFileAsync = promisify(execFile);
 const scriptPath = "scripts/run-migrations.mjs";
 
+const FIXTURE_TOKEN = ["synthetic", "release", "token"].join("-");
+const NEON_POOLED = `postgresql://u:${FIXTURE_TOKEN}@ep-cool-pine-123456-pooler.us-east-2.aws.neon.tech/neondb?sslmode=require`;
+const NEON_DIRECT = `postgresql://u:${FIXTURE_TOKEN}@ep-cool-pine-123456.us-east-2.aws.neon.tech/neondb?sslmode=verify-full`;
+const NEON_DIRECT_OTHER = `postgresql://u:${FIXTURE_TOKEN}@ep-other-branch-999999.us-east-2.aws.neon.tech/neondb?sslmode=verify-full`;
+
 async function runRelease(env: Partial<NodeJS.ProcessEnv>) {
+  const cleanEnv = { ...process.env };
+  delete cleanEnv.DATABASE_URL;
+  delete cleanEnv.DATABASE_URL_UNPOOLED;
+  delete cleanEnv.VERCEL_ENV;
   try {
     const result = await execFileAsync(process.execPath, [scriptPath, "--vercel-release"], {
       cwd: process.cwd(),
-      env: { ...process.env, ...env },
+      env: { ...cleanEnv, ...env },
       timeout: 10_000
     });
     return { code: 0, stdout: result.stdout, stderr: result.stderr };
@@ -28,49 +37,108 @@ async function runRelease(env: Partial<NodeJS.ProcessEnv>) {
 
 describe("Vercel migration release gate", () => {
   it("skips preview builds without opening a database connection", async () => {
-    const result = await runRelease({ VERCEL_ENV: "preview", DATABASE_URL: "" });
+    const result = await runRelease({ VERCEL_ENV: "preview", DATABASE_URL: "", DATABASE_URL_UNPOOLED: "" });
     expect(result.code).toBe(0);
     expect(JSON.parse(result.stdout)).toMatchObject({ ok: true, skipped: true });
     expect(result.stdout).not.toContain("postgres://");
   });
 
-  it("fails closed for production when DATABASE_URL is absent", async () => {
-    const result = await runRelease({ VERCEL_ENV: "production", DATABASE_URL: "", DATABASE_URL_UNPOOLED: "" });
+  it("fails closed with DATABASE_ENV_VAR_MISSING in production when DATABASE_URL_UNPOOLED is absent (no fallback to pooled DATABASE_URL)", async () => {
+    const result = await runRelease({
+      VERCEL_ENV: "production",
+      DATABASE_URL: NEON_POOLED,
+      DATABASE_URL_UNPOOLED: ""
+    });
     expect(result.code).toBe(2);
-    expect(JSON.parse(result.stderr)).toMatchObject({ ok: false, code: "DATABASE_CONFIGURATION_ERROR" });
-    expect(result.stderr).not.toContain("postgres://");
+    const body = JSON.parse(result.stderr);
+    expect(body).toMatchObject({
+      ok: false,
+      code: "DATABASE_ENV_VAR_MISSING",
+      category: "configuration",
+      operation: "migration.config"
+    });
+    expect(body.referenceId).toMatch(/^[0-9a-f-]{36}$/);
+    expect(result.stderr).not.toContain(FIXTURE_TOKEN);
+    expect(result.stderr).not.toContain("postgresql://");
+  });
+
+  it("fails closed with DATABASE_POOLER_INCOMPATIBLE when DATABASE_URL_UNPOOLED points to a Neon -pooler endpoint", async () => {
+    const result = await runRelease({
+      VERCEL_ENV: "production",
+      DATABASE_URL: NEON_POOLED,
+      DATABASE_URL_UNPOOLED: NEON_POOLED
+    });
+    expect(result.code).toBe(2);
+    const body = JSON.parse(result.stderr);
+    expect(body).toMatchObject({
+      ok: false,
+      code: "DATABASE_POOLER_INCOMPATIBLE",
+      category: "configuration",
+      operation: "migration.config"
+    });
+    expect(result.stderr).not.toContain(FIXTURE_TOKEN);
+  });
+
+  it("fails closed with DATABASE_INVALID_URL when DATABASE_URL_UNPOOLED is malformed", async () => {
+    const result = await runRelease({
+      VERCEL_ENV: "production",
+      DATABASE_URL_UNPOOLED: "not-a-valid-url"
+    });
+    expect(result.code).toBe(2);
+    const body = JSON.parse(result.stderr);
+    expect(body).toMatchObject({
+      ok: false,
+      code: "DATABASE_INVALID_URL",
+      category: "configuration"
+    });
+  });
+
+  it("fails closed with DATABASE_CONFIGURATION_ERROR when DATABASE_URL and DATABASE_URL_UNPOOLED target different Neon endpoints", async () => {
+    const result = await runRelease({
+      VERCEL_ENV: "production",
+      DATABASE_URL: NEON_POOLED,
+      DATABASE_URL_UNPOOLED: NEON_DIRECT_OTHER
+    });
+    expect(result.code).toBe(2);
+    const body = JSON.parse(result.stderr);
+    expect(body).toMatchObject({
+      ok: false,
+      code: "DATABASE_CONFIGURATION_ERROR",
+      category: "configuration",
+      operation: "migration.config"
+    });
+    expect(result.stderr).not.toContain(FIXTURE_TOKEN);
   });
 
   it("fails closed when Vercel has not identified the deployment environment", async () => {
-    const result = await runRelease({ VERCEL_ENV: "", DATABASE_URL: "" });
+    const result = await runRelease({ VERCEL_ENV: "", DATABASE_URL: "", DATABASE_URL_UNPOOLED: "" });
     expect(result.code).toBe(2);
     expect(JSON.parse(result.stderr)).toMatchObject({ ok: false, code: "DATABASE_CONFIGURATION_ERROR" });
   });
 });
 
 describe("resolveMigrationConnectionString", () => {
-  it("prefers DATABASE_URL_UNPOOLED when it targets the same Neon database as DATABASE_URL", () => {
+  it("uses DATABASE_URL_UNPOOLED when it targets the same Neon database as DATABASE_URL", () => {
     const resolved = resolveMigrationConnectionString({
-      DATABASE_URL: "postgresql://neondb_owner:secret@ep-frosty-river-1234-pooler.us-east-1.aws.neon.tech/neondb?sslmode=require",
-      DATABASE_URL_UNPOOLED: "postgresql://neondb_owner:secret@ep-frosty-river-1234.us-east-1.aws.neon.tech/neondb?sslmode=require"
+      DATABASE_URL: NEON_POOLED,
+      DATABASE_URL_UNPOOLED: NEON_DIRECT
     });
-    expect(resolved).toEqual({
-      ok: true,
-      connectionString: "postgresql://neondb_owner:secret@ep-frosty-river-1234.us-east-1.aws.neon.tech/neondb?sslmode=require",
-      source: "unpooled"
-    });
+    expect(resolved.ok).toBe(true);
+    if (resolved.ok) {
+      expect(resolved.connectionString).toBe(NEON_DIRECT);
+      expect(resolved.source).toBe("unpooled");
+    }
   });
 
-  it("falls back to DATABASE_URL when DATABASE_URL_UNPOOLED targets an unrelated database", () => {
+  it("fails closed with DATABASE_CONFIGURATION_ERROR when DATABASE_URL_UNPOOLED targets a different Neon database", () => {
     const resolved = resolveMigrationConnectionString({
-      DATABASE_URL: "postgresql://neondb_owner:secret@ep-new-db-9999-pooler.us-east-1.aws.neon.tech/neondb?sslmode=require",
-      DATABASE_URL_UNPOOLED: "postgresql://neondb_owner:secret@ep-old-db-1111.us-east-1.aws.neon.tech/otherdb?sslmode=require"
+      DATABASE_URL: NEON_POOLED,
+      DATABASE_URL_UNPOOLED: NEON_DIRECT_OTHER
     });
-    expect(resolved).toEqual({
-      ok: true,
-      connectionString: "postgresql://neondb_owner:secret@ep-new-db-9999-pooler.us-east-1.aws.neon.tech/neondb?sslmode=require",
-      source: "primary"
-    });
+    expect(resolved.ok).toBe(false);
+    if (!resolved.ok) {
+      expect(resolved.code).toBe("DATABASE_CONFIGURATION_ERROR");
+    }
   });
 });
 
@@ -94,8 +162,6 @@ describe("applyMigrationsWithVerification (PostgreSQL via PGlite)", () => {
   it("succeeds without collision when sharing a database that has newer foreign Drizzle migrations and conflicting public tables", async () => {
     const db = new PGlite();
     try {
-      // Simulate another Drizzle project (e.g. Aurex) already migrated in `public`
-      // with a timestamp ahead of SEOFlow's manifest and overlapping table names.
       await db.exec(`
         CREATE SCHEMA IF NOT EXISTS drizzle;
         CREATE TABLE drizzle.__drizzle_migrations (
@@ -122,7 +188,6 @@ describe("applyMigrationsWithVerification (PostgreSQL via PGlite)", () => {
       expect(result.schema).toBe("seoflow");
       expect(result.migrationCount).toBe(manifest.length);
 
-      // Foreign app tables and journal remain completely intact.
       const foreignRows = await db.query<{ customer_email: string }>(
         "SELECT customer_email FROM public.ai_conversations WHERE id = 'conv-1'"
       );
@@ -133,7 +198,6 @@ describe("applyMigrationsWithVerification (PostgreSQL via PGlite)", () => {
       );
       expect(foreignJournal.rows).toEqual([{ hash: "foreign-app-migration-hash" }]);
 
-      // SEOFlow auth tables exist in `seoflow`.
       const seoflowTables = await db.query<{ table_name: string }>(
         `SELECT table_name FROM information_schema.tables
           WHERE table_schema = 'seoflow' AND table_name IN ('user', 'session', 'account', 'verification')
@@ -151,7 +215,6 @@ describe("applyMigrationsWithVerification (PostgreSQL via PGlite)", () => {
       const manifest = migrationManifest();
       await applyMigrationsWithVerification(db, manifest);
 
-      // Simulate dropping all application tables in `seoflow` while leaving `__drizzle_migrations`.
       const tables = await db.query<{ table_name: string }>(
         `SELECT table_name FROM information_schema.tables
           WHERE table_schema = 'seoflow'
