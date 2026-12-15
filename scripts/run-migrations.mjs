@@ -1,34 +1,44 @@
 #!/usr/bin/env node
 import "dotenv/config";
 /**
- * Apply the repository's Drizzle migrations inside SEOFlow's dedicated
- * `seoflow` PostgreSQL schema while holding a transaction-scoped row lock.
+ * Apply SEOFlow's Drizzle migrations inside SEOFlow's dedicated `seoflow`
+ * PostgreSQL schema over a dedicated direct (unpooled) connection
+ * (`DATABASE_URL_UNPOOLED`), serialized via a transaction-scoped row lock in
+ * `seoflow.__seoflow_migration_lock` (and session advisory lock when available).
  *
  * Key guarantees:
  * 1. Dedicated `seoflow` schema & `seoflow.__drizzle_migrations` journal so
  *    shared PostgreSQL databases (e.g. Neon `neondb` hosting other Drizzle/Prisma
  *    apps with newer timestamps in `drizzle.__drizzle_migrations` or conflicting
  *    `public` table names) never cause SEOFlow migrations to be skipped or collide.
- * 2. PgBouncer / Neon `-pooler` safe: no StartupMessage `options` or
- *    `statement_timeout` parameters are sent during connection startup (which
- *    pooled proxies reject with SQLSTATE `08P01`). Instead, `lock_timeout`,
- *    `statement_timeout`, and `search_path` are applied via `set_config(..., true)`
- *    inside the migration transaction, and a matching direct URL
- *    (`DATABASE_URL_UNPOOLED` / `POSTGRES_URL_NON_POOLING` / `DIRECT_URL`) is
- *    automatically preferred when configured for the same database.
- * 3. Hash-verified, atomic execution: pending migrations are determined by
+ * 2. Direct connection enforcement (`DATABASE_URL_UNPOOLED`) in production:
+ *    production releases (`--vercel-release` / `NODE_ENV=production`) never
+ *    silently fall back to pooled `DATABASE_URL`, reject pooled `-pooler` /
+ *    PgBouncer endpoints (`DATABASE_POOLER_INCOMPATIBLE`), and fail closed if
+ *    `DATABASE_URL` and `DATABASE_URL_UNPOOLED` reference different Neon
+ *    endpoints or databases (`DATABASE_CONFIGURATION_ERROR`).
+ * 3. No StartupMessage `options` or `statement_timeout` parameters are sent
+ *    during connection startup (preventing SQLSTATE `08P01`), and TLS is
+ *    normalized to strict verified `sslmode=verify-full` via
+ *    `src/db/connection-utils.mjs`.
+ * 4. Hash-verified, atomic execution: pending migrations are determined by
  *    manifest hash order (plus stale-journal recovery if all application tables
  *    were dropped), verified before `COMMIT`, and rolled back atomically on any
  *    verification mismatch.
- *
- * --vercel-release: skip preview/local Vercel builds, but fail closed if a
- * production build has no DATABASE_URL. `db:migrate` always applies migrations.
+ * 5. Granular, secret-free error classification across all 13 database failure
+ *    categories preserving original SQLSTATE / driver codes and unique
+ *    reference IDs.
  */
 
 import { randomUUID, createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import {
+  buildMigrationClientConfig,
+  classifyDatabaseFailure,
+  resolveMigrationDatabaseUrl
+} from "../src/db/connection-utils.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const DRIZZLE_DIR = join(ROOT, "drizzle");
@@ -62,98 +72,62 @@ function print(value) {
   stream.write(`${JSON.stringify(value)}\n`);
 }
 
-function getSqlState(error) {
-  const seen = new Set();
-  let current = error;
-  while (current && typeof current === "object" && !seen.has(current)) {
-    seen.add(current);
-    const code = current.code;
-    if (typeof code === "string" && /^[0-9A-Z]{5}$/.test(code)) return code;
-    current = current.cause;
-  }
-  return undefined;
-}
-
-function failureCode(sqlState) {
-  if (sqlState === "42P01") return "DATABASE_TABLE_MISSING";
-  if (sqlState === "42703") return "DATABASE_COLUMN_MISSING";
-  if (sqlState === "42501") return "DATABASE_PERMISSION_ERROR";
-  if (sqlState === "28P01" || sqlState === "28000") return "DATABASE_AUTHENTICATION_ERROR";
-  if (sqlState === "3F000" || sqlState === "3D000") return "DATABASE_SCHEMA_ERROR";
-  if (sqlState?.startsWith("08") || sqlState === "57P03") return "DATABASE_CONNECTION_ERROR";
-  if (sqlState === "57014") return "DATABASE_TIMEOUT_ERROR";
-  return "DATABASE_MIGRATION_ERROR";
-}
-
-function resolveSsl(connectionString, env = process.env) {
-  const override = env.DATABASE_SSL?.trim().toLowerCase();
-  if (override === "disable") return false;
-  if (override === "no-verify") return { rejectUnauthorized: false };
-  if (env.DATABASE_CA_CERT?.trim()) {
-    return { ca: env.DATABASE_CA_CERT.trim(), rejectUnauthorized: true };
-  }
-  if (new URL(connectionString).searchParams.has("sslmode")) return undefined;
-  return env.NODE_ENV === "production" ? { rejectUnauthorized: true } : undefined;
-}
-
-function parsePostgresUrl(raw) {
-  if (!raw) return null;
-  try {
-    const parsed = new URL(raw);
-    if (!["postgres:", "postgresql:"].includes(parsed.protocol) || !parsed.hostname) {
-      return null;
-    }
-    return parsed;
-  } catch {
-    return null;
-  }
-}
-
-function normalizePoolerHostname(hostname) {
-  return hostname.toLowerCase().replace(/-pooler\./, ".");
+function emitClassifiedFailure(error, { operation, meta, effectiveSslMode, exitCode = 1 }) {
+  const classified = classifyDatabaseFailure(error, {
+    operation,
+    context: "migration",
+    meta,
+    effectiveSslMode
+  });
+  print({
+    ok: false,
+    code: classified.code,
+    category: classified.category,
+    operation: classified.operation,
+    ...(classified.sqlState ? { sqlState: classified.sqlState } : {}),
+    ...(classified.driverCode ? { driverCode: classified.driverCode } : {}),
+    referenceId: classified.referenceId,
+    retryable: classified.retryable,
+    diagnostics: classified.diagnostics,
+    ...(error?.verification ? { verification: error.verification } : {}),
+    action: classified.action
+  });
+  process.exitCode = exitCode;
 }
 
 /**
- * Resolve the PostgreSQL URL for migration execution. Requires a valid
- * `DATABASE_URL` (so releases fail closed if runtime DB config is missing), and
- * automatically prefers `DATABASE_URL_UNPOOLED` / `POSTGRES_URL_NON_POOLING` /
- * `DIRECT_URL` when configured for the same database endpoint.
+ * Resolve the direct PostgreSQL connection string for migration execution.
+ *
+ * - Production (`requireUnpooled: true`, or `VERCEL_ENV === "production"` /
+ *   `NODE_ENV === "production"`): strictly requires `DATABASE_URL_UNPOOLED`
+ *   (no silent fallback to pooled `DATABASE_URL`).
+ * - Rejects pooled (`-pooler` / PgBouncer) endpoints with
+ *   `DATABASE_POOLER_INCOMPATIBLE`.
+ * - Verifies that `DATABASE_URL` and `DATABASE_URL_UNPOOLED` reference the same
+ *   Neon endpoint and database when both are present, failing closed with
+ *   `DATABASE_CONFIGURATION_ERROR` on mismatch.
  */
-export function resolveMigrationConnectionString(env = process.env) {
-  const primaryRaw = env.DATABASE_URL?.trim();
-  if (!primaryRaw) {
+export function resolveMigrationConnectionString(env = process.env, options = {}) {
+  const resolved = resolveMigrationDatabaseUrl(env, options);
+  if (!resolved.ok) {
     return {
       ok: false,
-      action: "Set DATABASE_URL for the migration release step."
+      code: resolved.code,
+      category: resolved.category,
+      envName: resolved.envName,
+      reason: resolved.reason,
+      ...(resolved.meta ? { meta: resolved.meta } : {}),
+      ...(resolved.diagnostics ? { diagnostics: resolved.diagnostics } : {}),
+      action: resolved.action
     };
   }
-
-  const primary = parsePostgresUrl(primaryRaw);
-  if (!primary) {
-    return {
-      ok: false,
-      action: "Set DATABASE_URL to a valid PostgreSQL connection string."
-    };
-  }
-
-  const directCandidates = [
-    env.DATABASE_URL_UNPOOLED,
-    env.POSTGRES_URL_NON_POOLING,
-    env.DIRECT_URL
-  ];
-  for (const candidateRaw of directCandidates) {
-    const trimmed = candidateRaw?.trim();
-    const candidate = parsePostgresUrl(trimmed);
-    if (
-      candidate &&
-      candidate.pathname === primary.pathname &&
-      normalizePoolerHostname(candidate.hostname) === normalizePoolerHostname(primary.hostname)
-    ) {
-      return { ok: true, connectionString: trimmed, source: "unpooled" };
-    }
-  }
-
-  return { ok: true, connectionString: primaryRaw, source: "primary" };
+  return {
+    ok: true,
+    connectionString: resolved.connectionString,
+    envName: resolved.envName,
+    source: resolved.envName === "DATABASE_URL_UNPOOLED" ? "unpooled" : "primary",
+    meta: resolved.meta
+  };
 }
 
 export function migrationManifest(drizzleDir = DRIZZLE_DIR) {
@@ -238,10 +212,30 @@ async function verifyPostMigration(client, manifest) {
   const presentIndexes = new Set(indexes.rows.map((row) => row.indexname));
   const missingIndexes = AUTH_INDEXES.filter((name) => !presentIndexes.has(name));
 
-  const appliedResult = await client.query(
-    `SELECT hash, created_at FROM "${TARGET_SCHEMA}"."__drizzle_migrations" ORDER BY created_at ASC, id ASC`
-  );
-  const applied = appliedResult.rows;
+  let applied = null;
+  try {
+    const appliedResult = await client.query(
+      `SELECT hash, created_at FROM "${TARGET_SCHEMA}"."__drizzle_migrations" ORDER BY created_at ASC, id ASC`
+    );
+    applied = appliedResult.rows;
+  } catch (error) {
+    if (error?.code === "42P01" || error?.code === "3F000") {
+      const historyError = new Error(`relation "${TARGET_SCHEMA}.__drizzle_migrations" does not exist`);
+      historyError.code = error.code;
+      historyError.verification = {
+        schema: schemaExists ? TARGET_SCHEMA : (context.rows[0]?.schema_name ?? null),
+        missingTables,
+        missingColumns,
+        missingConstraints,
+        missingIndexes,
+        migrationHistoryPresent: false,
+        migrationHistoryMatches: false
+      };
+      throw historyError;
+    }
+    throw error;
+  }
+
   const historyMatches = applied.length === manifest.length && manifest.every((expected, index) => {
     const actual = applied[index];
     return actual?.hash === expected.hash && Number(actual?.created_at) === expected.createdAt;
@@ -265,6 +259,7 @@ async function verifyPostMigration(client, manifest) {
       missingColumns,
       missingConstraints,
       missingIndexes,
+      migrationHistoryPresent: true,
       migrationHistoryMatches: historyMatches
     };
     throw error;
@@ -370,54 +365,72 @@ async function main() {
     print({
       ok: false,
       code: "DATABASE_CONFIGURATION_ERROR",
+      category: "configuration",
+      operation: "migration.release_gate",
       referenceId: randomUUID(),
+      retryable: false,
       action: "Vercel did not identify this as production, preview or development; the deployment is stopped safely."
     });
     process.exitCode = 2;
     return;
   }
 
-  const resolved = resolveMigrationConnectionString(process.env);
+  const resolved = resolveMigrationConnectionString(process.env, {
+    requireUnpooled: releaseOnly || process.env.VERCEL_ENV === "production" || process.env.NODE_ENV === "production"
+  });
   if (!resolved.ok) {
     print({
       ok: false,
-      code: "DATABASE_CONFIGURATION_ERROR",
+      code: resolved.code,
+      category: resolved.category,
+      operation: "migration.config",
       referenceId: randomUUID(),
+      retryable: false,
+      diagnostics: {
+        envName: resolved.envName,
+        reason: resolved.reason,
+        ...(resolved.meta ? { hostKind: resolved.meta.hostKind, isPooled: resolved.meta.isPooled } : {}),
+        ...(resolved.diagnostics ?? {})
+      },
       action: resolved.action
     });
     process.exitCode = 2;
     return;
   }
 
-  const { Pool } = await import("pg");
-  const pool = new Pool({
-    connectionString: resolved.connectionString,
-    ssl: resolveSsl(resolved.connectionString),
-    max: 1,
-    connectionTimeoutMillis: 15_000,
-    query_timeout: 610_000,
-    application_name: "seoflow-release-migrations"
-  });
+  const { Client } = await import("pg");
+  const { clientConfig, effectiveSslMode } = buildMigrationClientConfig(resolved.connectionString, process.env);
+  const client = new Client(clientConfig);
+  let currentOperation = "migration.connect";
+  let connected = false;
 
-  let client;
   try {
-    client = await pool.connect();
+    currentOperation = "migration.connect";
+    await client.connect();
+    connected = true;
+
+    currentOperation = "migration.apply";
     const result = await applyMigrationsWithVerification(client, migrationManifest());
-    print({ ok: true, ...result });
-  } catch (error) {
-    const sqlState = getSqlState(error);
     print({
-      ok: false,
-      code: failureCode(sqlState),
-      ...(sqlState ? { sqlState } : {}),
-      referenceId: randomUUID(),
-      ...(error?.verification ? { verification: error.verification } : {}),
-      action: "The release was stopped before serving traffic. Verify database permissions and migration history; see the correlated deployment log for this reference ID."
+      ok: true,
+      ...result,
+      connection: {
+        envName: resolved.envName,
+        hostKind: resolved.meta.hostKind,
+        effectiveSslMode
+      }
     });
-    process.exitCode = 1;
+  } catch (error) {
+    emitClassifiedFailure(error, {
+      operation: currentOperation,
+      meta: resolved.meta,
+      effectiveSslMode,
+      exitCode: 1
+    });
   } finally {
-    client?.release();
-    await pool.end().catch(() => undefined);
+    if (connected) {
+      await client.end().catch(() => undefined);
+    }
   }
 }
 
@@ -427,13 +440,9 @@ const isDirectExecution =
 if (isDirectExecution) {
   main().catch((error) => {
     // Never print driver messages, URLs, SQL text or stack traces from a deploy.
-    print({
-      ok: false,
-      code: failureCode(getSqlState(error)),
-      ...(getSqlState(error) ? { sqlState: getSqlState(error) } : {}),
-      referenceId: randomUUID(),
-      action: "The migration release process failed safely. Inspect database configuration and retry after reviewing the correlated deployment logs."
+    emitClassifiedFailure(error, {
+      operation: "migration.fatal",
+      exitCode: 1
     });
-    process.exitCode = 1;
   });
 }

@@ -34,7 +34,7 @@ export async function GET(request: Request) {
     timestamp: new Date().toISOString(),
     latencyMs: Date.now() - started,
     checks: {
-      environment: getEnvPresence(REQUIRED_SERVER_ENV),
+      environment: getEnvPresence([...REQUIRED_SERVER_ENV, "DATABASE_URL_UNPOOLED"]),
       database: health.ok
         ? { ok: true, latencyMs: health.latencyMs }
         : { ok: false, code: health.code, referenceId: health.referenceId, retryable: health.retryable },

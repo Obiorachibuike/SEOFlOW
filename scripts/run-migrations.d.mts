@@ -1,3 +1,5 @@
+import type { DatabaseUrlMeta, EnvLike } from "../src/db/connection-utils.mjs";
+
 export const TARGET_SCHEMA: "seoflow";
 
 export interface MigrationManifestEntry {
@@ -8,8 +10,27 @@ export interface MigrationManifestEntry {
 }
 
 export type ResolvedMigrationConnection =
-  | { ok: true; connectionString: string; source: "unpooled" | "primary" }
-  | { ok: false; action: string };
+  | {
+      ok: true;
+      connectionString: string;
+      envName: string;
+      source: "unpooled" | "primary";
+      meta: DatabaseUrlMeta;
+    }
+  | {
+      ok: false;
+      code:
+        | "DATABASE_ENV_VAR_MISSING"
+        | "DATABASE_INVALID_URL"
+        | "DATABASE_POOLER_INCOMPATIBLE"
+        | "DATABASE_CONFIGURATION_ERROR";
+      category: "configuration";
+      envName: string;
+      reason: string;
+      meta?: DatabaseUrlMeta;
+      diagnostics?: Record<string, unknown>;
+      action: string;
+    };
 
 export interface MigrationVerificationSuccess {
   database: string;
@@ -23,7 +44,8 @@ export interface SqlQueryClient {
 }
 
 export function resolveMigrationConnectionString(
-  env?: Partial<NodeJS.ProcessEnv>
+  env?: EnvLike,
+  options?: { requireUnpooled?: boolean }
 ): ResolvedMigrationConnection;
 
 export function migrationManifest(drizzleDir?: string): MigrationManifestEntry[];

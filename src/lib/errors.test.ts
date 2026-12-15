@@ -26,15 +26,51 @@ describe("classifyDatabaseError", () => {
     expect(error.referenceId).toMatch(/^[0-9a-f-]{36}$/);
   });
 
-  it("classifies SQLSTATE 08xxx connection failures as DATABASE_CONNECTION_ERROR", () => {
-    for (const code of ["08000", "08006", "08P01", "57P03", "ENOTFOUND", "EAI_AGAIN"]) {
-      expect(classifyDatabaseError(pgError(code)).code).toBe(ERROR_CODES.DATABASE_CONNECTION_ERROR);
+  it("classifies SQLSTATE 0800x/57P0x as DATABASE_CONNECTION_ERROR and preserves sqlState", () => {
+    for (const code of ["08000", "08006", "57P03"]) {
+      const classified = classifyDatabaseError(pgError(code));
+      expect(classified.code).toBe(ERROR_CODES.DATABASE_CONNECTION_ERROR);
+      expect(classified.details?.sqlState).toBe(code);
     }
   });
 
-  it("classifies timeouts as DATABASE_TIMEOUT_ERROR", () => {
+  it("classifies DNS failures distinctly as DATABASE_DNS_ERROR", () => {
+    for (const code of ["ENOTFOUND", "EAI_AGAIN"]) {
+      const classified = classifyDatabaseError(pgError(code, `getaddrinfo ${code} ep-bad.neon.tech`));
+      expect(classified.code).toBe(ERROR_CODES.DATABASE_DNS_ERROR);
+      expect(classified.retryable).toBe(true);
+      expect(classified.details?.driverCode).toBe(code);
+    }
+  });
+
+  it("classifies SSL/TLS failures distinctly as DATABASE_SSL_ERROR", () => {
+    for (const code of ["DEPTH_ZERO_SELF_SIGNED_CERT", "CERT_HAS_EXPIRED", "ERR_TLS_CERT_ALTNAME_INVALID"]) {
+      const classified = classifyDatabaseError(pgError(code, "TLS handshake failed"));
+      expect(classified.code).toBe(ERROR_CODES.DATABASE_SSL_ERROR);
+      expect(classified.retryable).toBe(false);
+    }
+  });
+
+  it("distinguishes SQLSTATE 08P01 pooler incompatibilities from protocol violations", () => {
+    const pooler = classifyDatabaseError(
+      pgError("08P01", "unsupported startup parameter: statement_timeout"),
+      "database.connect"
+    );
+    expect(pooler.code).toBe(ERROR_CODES.DATABASE_POOLER_INCOMPATIBLE);
+    expect(pooler.details?.sqlState).toBe("08P01");
+
+    const protocol = classifyDatabaseError(
+      pgError("08P01", "unexpected wire frame length"),
+      "database.query"
+    );
+    expect(protocol.code).toBe(ERROR_CODES.DATABASE_PROTOCOL_ERROR);
+    expect(protocol.details?.sqlState).toBe("08P01");
+  });
+
+  it("classifies timeouts (including lock timeout 55P03) as DATABASE_TIMEOUT_ERROR", () => {
     expect(classifyDatabaseError(pgError("ETIMEDOUT")).code).toBe(ERROR_CODES.DATABASE_TIMEOUT_ERROR);
     expect(classifyDatabaseError(pgError("57014")).code).toBe(ERROR_CODES.DATABASE_TIMEOUT_ERROR);
+    expect(classifyDatabaseError(pgError("55P03")).code).toBe(ERROR_CODES.DATABASE_TIMEOUT_ERROR);
     expect(classifyDatabaseError(new Error("Connection timed out")).code).toBe(ERROR_CODES.DATABASE_TIMEOUT_ERROR);
     expect(classifyDatabaseError(pgError("ETIMEDOUT")).statusCode).toBe(503);
   });
@@ -60,10 +96,13 @@ describe("classifyDatabaseError", () => {
     expect(classifyDatabaseError(pgError("3D000")).code).toBe(ERROR_CODES.DATABASE_CONFIGURATION_ERROR);
   });
 
-  it("classifies missing tables/columns as DATABASE_SCHEMA_ERROR", () => {
-    expect(classifyDatabaseError(pgError("42P01", 'relation "user" does not exist')).code).toBe(ERROR_CODES.DATABASE_SCHEMA_ERROR);
-    expect(classifyDatabaseError(pgError("42703")).code).toBe(ERROR_CODES.DATABASE_SCHEMA_ERROR);
-    expect(classifyDatabaseError(new Error('relation "session" does not exist')).code).toBe(ERROR_CODES.DATABASE_SCHEMA_ERROR);
+  it("distinguishes missing tables, missing columns, and missing migration history", () => {
+    expect(classifyDatabaseError(pgError("42P01", 'relation "user" does not exist')).code).toBe(ERROR_CODES.DATABASE_TABLE_MISSING);
+    expect(classifyDatabaseError(pgError("42P01", 'relation "drizzle.__drizzle_migrations" does not exist')).code).toBe(
+      ERROR_CODES.DATABASE_MIGRATION_HISTORY_MISSING
+    );
+    expect(classifyDatabaseError(pgError("42703")).code).toBe(ERROR_CODES.DATABASE_COLUMN_MISSING);
+    expect(classifyDatabaseError(new Error('relation "session" does not exist')).code).toBe(ERROR_CODES.DATABASE_TABLE_MISSING);
   });
 
   it("classifies SchemaMismatchError as DATABASE_SCHEMA_ERROR", () => {
@@ -84,7 +123,8 @@ describe("classifyDatabaseError", () => {
       cause: Object.assign(new Error("wrap"), { originalError: driver })
     });
     const classified = classifyDatabaseError(wrapped);
-    expect(classified.code).toBe(ERROR_CODES.DATABASE_SCHEMA_ERROR);
+    expect(classified.code).toBe(ERROR_CODES.DATABASE_TABLE_MISSING);
+    expect(classified.details?.sqlState).toBe("42P01");
   });
 
   it("does not mistake Node errno codes (EAUTH) for SQLSTATEs", () => {
@@ -154,7 +194,7 @@ describe("classifyError / toPublicError", () => {
 
   it("produces a public payload without internals", () => {
     const payload = toPublicError(pgError("42P01", 'relation "user" does not exist'), "db.test");
-    expect(payload.code).toBe(ERROR_CODES.DATABASE_SCHEMA_ERROR);
+    expect(payload.code).toBe(ERROR_CODES.DATABASE_TABLE_MISSING);
     expect(payload.referenceId).toMatch(/^[0-9a-f-]{36}$/);
     expect(JSON.stringify(payload)).not.toMatch(/user|relation|sql/i);
   });

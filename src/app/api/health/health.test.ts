@@ -88,6 +88,7 @@ describe("GET /api/health/database (restricted)", () => {
     expect(body.checks.database.ok).toBe(true);
     expect(body.checks.authSchema.ok).toBe(true);
     expect(typeof body.checks.environment.DATABASE_URL).toBe("boolean");
+    expect(typeof body.checks.environment.DATABASE_URL_UNPOOLED).toBe("boolean");
     expect(JSON.stringify(body)).not.toContain("correct-key");
   });
 

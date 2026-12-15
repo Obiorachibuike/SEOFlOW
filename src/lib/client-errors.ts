@@ -46,6 +46,46 @@ const CODE_PRESENTATION: Record<
     action: "Please try again later. If this continues, contact support and provide the reference ID.",
     tone: "error"
   },
+  DATABASE_ENV_VAR_MISSING: {
+    title: "Database configuration incomplete",
+    action: "An administrator must configure the required database environment variable for this deployment.",
+    tone: "error"
+  },
+  DATABASE_INVALID_URL: {
+    title: "Database configuration invalid",
+    action: "An administrator must fix the database connection string for this deployment.",
+    tone: "error"
+  },
+  DATABASE_DNS_ERROR: {
+    title: "Database host unreachable",
+    action: "An administrator must verify the database hostname and DNS settings. Please try again shortly.",
+    tone: "error"
+  },
+  DATABASE_SSL_ERROR: {
+    title: "Database secure connection failed",
+    action: "An administrator must verify the PostgreSQL TLS/SSL certificate settings.",
+    tone: "error"
+  },
+  DATABASE_PROTOCOL_ERROR: {
+    title: "Database protocol error",
+    action: "An administrator must review PostgreSQL protocol compatibility and connection settings.",
+    tone: "error"
+  },
+  DATABASE_POOLER_INCOMPATIBLE: {
+    title: "Database pooler configuration issue",
+    action: "An administrator must verify pooled vs. direct database connection settings.",
+    tone: "error"
+  },
+  DATABASE_MIGRATION_HISTORY_MISSING: {
+    title: "Database migrations not initialized",
+    action: "An administrator must run database migrations against the direct database connection.",
+    tone: "error"
+  },
+  DATABASE_MIGRATION_ERROR: {
+    title: "Database upgrade incomplete",
+    action: "An administrator must review and apply the pending database migrations.",
+    tone: "error"
+  },
   DATABASE_TIMEOUT_ERROR: {
     title: "The database is taking too long",
     action: "Please try again in a few moments.",

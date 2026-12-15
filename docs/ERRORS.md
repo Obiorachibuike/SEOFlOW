@@ -64,18 +64,25 @@ reference ID: there is no incident to investigate.
 
 | Code | Category | HTTP | Retryable | Meaning / first action |
 | --- | --- | --- | --- | --- |
-| `DATABASE_CONFIGURATION_ERROR` | database | 500 | no | `DATABASE_URL` missing/invalid, or the database does not exist (3D000). Fix the deployment env. |
-| `DATABASE_CONNECTION_ERROR` | database | 503 | yes | Database unreachable (08xxx/57P0x, ECONNREFUSED, ENOTFOUND). Check host, allowlist, TLS. |
-| `DATABASE_TIMEOUT_ERROR` | database | 503 | yes | Connect/statement timeout (ETIMEDOUT, 57014). Check provider status and slow queries. |
+| `DATABASE_CONFIGURATION_ERROR` | database | 500 | no | Database configuration mismatch (e.g. 3D000 missing database, mismatched pooled/direct targets, unrecognized release env). |
+| `DATABASE_ENV_VAR_MISSING` | database | 500 | no | Required database env var (`DATABASE_URL` for runtime or `DATABASE_URL_UNPOOLED` for migrations) is unset. |
+| `DATABASE_INVALID_URL` | database | 500 | no | Malformed or non-PostgreSQL connection string (invalid syntax, protocol, or missing host). |
+| `DATABASE_DNS_ERROR` | database | 503 | yes | DNS resolution failure (`ENOTFOUND`, `EAI_AGAIN`, `EAI_NONAME`). Verify database hostname and DNS. |
+| `DATABASE_SSL_ERROR` | database | 503 | no | TLS/SSL handshake or certificate verification failure (`ERR_TLS_*`, `DEPTH_ZERO_SELF_SIGNED_CERT`, `CERT_HAS_EXPIRED`). Verify `sslmode=verify-full` or `DATABASE_CA_CERT`. |
+| `DATABASE_PROTOCOL_ERROR` | database | 503 | no | PostgreSQL wire protocol violation (`08P01`) outside a known pooler context. Inspect driver/server protocol compatibility. |
+| `DATABASE_POOLER_INCOMPATIBLE` | database | 500 | no | Operation or startup parameter rejected by a connection pooler (e.g. PgBouncer `08P01` unsupported startup parameter, prepared statement collision `42P05`/`26000`, or pooled `-pooler` URL passed to migrations). Use `DATABASE_URL_UNPOOLED` for migrations. |
+| `DATABASE_CONNECTION_ERROR` | database | 503 | yes | Database unreachable (08000-08007, 57P01-57P03, ECONNREFUSED, ECONNRESET, ENETUNREACH). Check host, allowlist, and availability. |
+| `DATABASE_TIMEOUT_ERROR` | database | 503 | yes | Connect, query, statement, or lock timeout (ETIMEDOUT, CONNECT_TIMEOUT, 57014, 57P05, 55P03). Check provider status and slow queries. |
 | `DATABASE_POOL_EXHAUSTED` | database | 503 | yes | Too many connections (53300/53400). Review pool sizing and provider limits. |
 | `DATABASE_AUTHENTICATION_ERROR` | database | 500 | no | Bad DB credentials (28P01, 28000, "password authentication failed"). Fix the DB role/password. |
 | `DATABASE_PERMISSION_ERROR` | database | 500 | no | Role lacks privileges (42501). Grant the missing privileges. |
-| `DATABASE_TABLE_MISSING` | database | 500 | no | **Migrations not applied** (42P01). Run `npm run db:migrate`. |
-| `DATABASE_COLUMN_MISSING` | database | 500 | no | Schema older than the release (42703). Run `npm run db:migrate`. |
+| `DATABASE_TABLE_MISSING` | database | 500 | no | **Migrations not applied** (42P01). Run `npm run db:migrate` against `DATABASE_URL_UNPOOLED`. |
+| `DATABASE_COLUMN_MISSING` | database | 500 | no | Schema older than the release (42703). Run `npm run db:migrate` against `DATABASE_URL_UNPOOLED`. |
+| `DATABASE_MIGRATION_HISTORY_MISSING` | database | 500 | no | Drizzle migration journal (`drizzle.__drizzle_migrations`) is missing. Initialize via `npm run db:migrate` against `DATABASE_URL_UNPOOLED`. |
 | `DATABASE_SCHEMA_ERROR` | database | 500 | no | Schema mismatch (3F000, 42883, schema-drift detector). Review migration history. |
 | `DATABASE_CONSTRAINT_ERROR` | database | 409 | no | Constraint violation (23502/23503/23505/23514). Usually a duplicate or stale form. |
-| `DATABASE_QUERY_ERROR` | database | 500 | no | Any other SQLSTATE. Read `details.pgCode` in the log. |
-| `DATABASE_MIGRATION_ERROR` | database | 500 | no | A migration run failed. See the deployment runbook. |
+| `DATABASE_QUERY_ERROR` | database | 500 | no | Any other SQLSTATE. Read `details.pgCode` / `details.sqlState` in the log. |
+| `DATABASE_MIGRATION_ERROR` | database | 500 | no | A Drizzle migration run failed. See the deployment runbook. |
 | `ORM_QUERY_ERROR` | orm | 500 | no | Drizzle raised without an attached SQLSTATE. Check the ORM layer. |
 | `ORM_CONFIGURATION_ERROR` | orm | 500 | no | ORM/driver initialisation is invalid. Review the deployment config. |
 | `AUTH_SECRET_MISSING` | configuration | 500 | no | `AUTH_SECRET`/`SESSION_SECRET` unset in production. Set it. |

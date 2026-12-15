@@ -1,4 +1,5 @@
 import { PgBoss } from "pg-boss";
+import { prepareConnectionUrlAndSsl } from "@/db/connection-utils.mjs";
 
 const CRAWL_QUEUE = "seo-site-crawl";
 let bossPromise: Promise<PgBoss> | null = null;
@@ -9,7 +10,13 @@ export async function getBoss() {
   }
   if (!bossPromise) {
     bossPromise = (async () => {
-      const boss = new PgBoss({ connectionString: process.env.DATABASE_URL ?? "postgres://postgres:postgres@localhost:5432/seoflow", application_name: "seoflow-web" });
+      const rawConnectionString = process.env.DATABASE_URL ?? "postgres://postgres:postgres@localhost:5432/seoflow";
+      const prepared = prepareConnectionUrlAndSsl(rawConnectionString, process.env);
+      const boss = new PgBoss({
+        connectionString: prepared.connectionString,
+        ...(prepared.ssl !== undefined ? { ssl: prepared.ssl } : {}),
+        application_name: "seoflow-web"
+      });
       boss.on("error", (error) => console.error("pg-boss producer error", error));
       await boss.start();
       await boss.createQueue(CRAWL_QUEUE, {

@@ -2,10 +2,13 @@
 /**
  * Read-only production schema and migration-history verification for SEOFlow's
  * dedicated `seoflow` PostgreSQL schema.
- * No DDL or data changes are made, and no PgBouncer-incompatible startup
- * parameters (`options`, `statement_timeout`) are sent. Output contains only
- * safe catalog metadata; connection strings, row data, SQL text and driver
- * messages are never printed.
+ *
+ * No DDL or data changes are made. Output contains only safe catalog metadata;
+ * connection strings, row data, SQL text and driver messages are never printed.
+ *
+ * Uses `DATABASE_URL_UNPOOLED` when available and safely supports `DATABASE_URL`
+ * (including Neon `-pooler` endpoints) without sending PgBouncer-incompatible
+ * startup parameters.
  *
  * Exit codes: 0 = healthy, 1 = database/schema/history problem, 2 = bad config.
  */
@@ -14,6 +17,12 @@ import { createHash, randomUUID } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+  buildVerificationPoolConfig,
+  classifyDatabaseFailure,
+  extractErrorCodes,
+  resolveVerificationDatabaseUrl
+} from "../src/db/connection-utils.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const DRIZZLE_DIR = join(ROOT, "drizzle");
@@ -51,37 +60,26 @@ function print(value) {
   (value.ok ? process.stdout : process.stderr).write(`${JSON.stringify(value, null, 2)}\n`);
 }
 
-function sqlStateFrom(error) {
-  const seen = new Set();
-  let current = error;
-  while (current && typeof current === "object" && !seen.has(current)) {
-    seen.add(current);
-    if (typeof current.code === "string" && /^[0-9A-Z]{5}$/.test(current.code)) return current.code;
-    current = current.cause;
-  }
-  return undefined;
-}
-
-function codeFrom(sqlState) {
-  if (sqlState === "42P01") return "DATABASE_TABLE_MISSING";
-  if (sqlState === "42703") return "DATABASE_COLUMN_MISSING";
-  if (sqlState === "42501") return "DATABASE_PERMISSION_ERROR";
-  if (sqlState === "28P01" || sqlState === "28000") return "DATABASE_AUTHENTICATION_ERROR";
-  if (sqlState === "3F000" || sqlState === "3D000") return "DATABASE_SCHEMA_ERROR";
-  if (sqlState?.startsWith("08") || sqlState === "57P03") return "DATABASE_CONNECTION_ERROR";
-  if (sqlState === "57014") return "DATABASE_TIMEOUT_ERROR";
-  return "DATABASE_MIGRATION_HISTORY_ERROR";
-}
-
-function resolveSsl(connectionString) {
-  const override = process.env.DATABASE_SSL?.trim().toLowerCase();
-  if (override === "disable") return false;
-  if (override === "no-verify") return { rejectUnauthorized: false };
-  if (process.env.DATABASE_CA_CERT?.trim()) {
-    return { ca: process.env.DATABASE_CA_CERT.trim(), rejectUnauthorized: true };
-  }
-  if (new URL(connectionString).searchParams.has("sslmode")) return undefined;
-  return process.env.NODE_ENV === "production" ? { rejectUnauthorized: true } : undefined;
+function emitClassifiedFailure(error, { operation, meta, effectiveSslMode, exitCode = 1 }) {
+  const classified = classifyDatabaseFailure(error, {
+    operation,
+    context: "runtime",
+    meta,
+    effectiveSslMode
+  });
+  print({
+    ok: false,
+    code: classified.code,
+    category: classified.category,
+    operation: classified.operation,
+    ...(classified.sqlState ? { sqlState: classified.sqlState } : {}),
+    ...(classified.driverCode ? { driverCode: classified.driverCode } : {}),
+    referenceId: classified.referenceId,
+    retryable: classified.retryable,
+    diagnostics: classified.diagnostics,
+    action: classified.action
+  });
+  process.exitCode = exitCode;
 }
 
 function readManifest() {
@@ -96,7 +94,7 @@ function readManifest() {
   }
 
   return entries.map((entry) => {
-    const sql = readFileSync(join(DRIZZLE_DIR, `${entry.tag}.sql`), "utf8");
+    const sql = readFileSync(join(DRIZZLE_DIR, `${entry.tag}.sql`));
     return {
       tag: entry.tag,
       createdAt: entry.when,
@@ -107,31 +105,24 @@ function readManifest() {
 
 async function main() {
   loadEnv();
-  const connectionString = process.env.DATABASE_URL?.trim();
-  if (!connectionString) {
-    print({
-      ok: false,
-      code: "DATABASE_CONFIGURATION_ERROR",
-      referenceId: randomUUID(),
-      action: "Set DATABASE_URL to a PostgreSQL connection string before running the read-only verification."
-    });
-    process.exit(2);
-  }
 
-  let parsed;
-  try {
-    parsed = new URL(connectionString);
-  } catch {
-    parsed = null;
-  }
-  if (!parsed || !["postgres:", "postgresql:"].includes(parsed.protocol) || !parsed.hostname) {
+  const resolved = resolveVerificationDatabaseUrl(process.env);
+  if (!resolved.ok) {
     print({
       ok: false,
-      code: "DATABASE_CONFIGURATION_ERROR",
+      code: resolved.code,
+      category: resolved.category,
+      operation: "verify.config",
       referenceId: randomUUID(),
-      action: "Set DATABASE_URL to a valid PostgreSQL connection string."
+      retryable: false,
+      diagnostics: {
+        envName: resolved.envName,
+        reason: resolved.reason
+      },
+      action: resolved.action
     });
-    process.exit(2);
+    process.exitCode = 2;
+    return;
   }
 
   let manifest;
@@ -140,25 +131,25 @@ async function main() {
   } catch {
     print({
       ok: false,
-      code: "DATABASE_MIGRATION_HISTORY_ERROR",
+      code: "DATABASE_MIGRATION_ERROR",
+      category: "migration",
+      operation: "verify.manifest",
       referenceId: randomUUID(),
+      retryable: false,
       action: "Review the checked-in Drizzle migration files and metadata before deployment."
     });
-    process.exit(1);
+    process.exitCode = 1;
+    return;
   }
 
   const { Pool } = await import("pg");
-  const pool = new Pool({
-    connectionString,
-    ssl: resolveSsl(connectionString),
-    max: 1,
-    connectionTimeoutMillis: 10_000,
-    query_timeout: 15_000,
-    application_name: "seoflow-readonly-schema-check"
-  });
+  const { poolConfig, effectiveSslMode } = buildVerificationPoolConfig(resolved.connectionString, process.env);
+  const pool = new Pool(poolConfig);
 
+  let currentOperation = "verify.connect";
   try {
     const started = Date.now();
+    currentOperation = "verify.context";
     const context = await pool.query(
       "SELECT current_database() AS database_name, current_schema() AS schema_name, current_setting('search_path') AS search_path"
     );
@@ -168,6 +159,7 @@ async function main() {
     );
     const schemaPresent = schemaCheck.rows.length > 0;
 
+    currentOperation = "verify.columns";
     const columns = await pool.query(
       `SELECT table_name, column_name
          FROM information_schema.columns
@@ -194,6 +186,7 @@ async function main() {
       }
     }
 
+    currentOperation = "verify.constraints";
     const constraints = await pool.query(
       `SELECT table_relation.relname AS table_name, constraint_row.conname AS constraint_name,
               constraint_row.contype AS constraint_type, constraint_row.convalidated AS validated
@@ -216,6 +209,7 @@ async function main() {
       }
     }
 
+    currentOperation = "verify.indexes";
     const indexes = await pool.query(
       "SELECT indexname FROM pg_indexes WHERE schemaname = $2 AND indexname = ANY($1::text[])",
       [REQUIRED_AUTH_INDEXES, TARGET_SCHEMA]
@@ -223,6 +217,7 @@ async function main() {
     const presentIndexes = new Set(indexes.rows.map((row) => row.indexname));
     const missingIndexes = REQUIRED_AUTH_INDEXES.filter((name) => !presentIndexes.has(name));
 
+    currentOperation = "verify.migration_history";
     let applied = null;
     try {
       const history = await pool.query(
@@ -230,8 +225,8 @@ async function main() {
       );
       applied = history.rows;
     } catch (error) {
-      const state = sqlStateFrom(error);
-      if (state !== "42P01" && state !== "3F000") throw error;
+      const { sqlState } = extractErrorCodes(error);
+      if (sqlState !== "42P01" && sqlState !== "3F000") throw error;
       // No journal table/schema means the migration runner has never initialized this DB.
     }
 
@@ -248,9 +243,25 @@ async function main() {
       missingIndexes.length === 0 &&
       historyMatches;
 
+    const unhealthyCode =
+      missingTables.length > 0
+        ? "DATABASE_TABLE_MISSING"
+        : missingColumns.length > 0
+          ? "DATABASE_COLUMN_MISSING"
+          : applied === null
+            ? "DATABASE_MIGRATION_HISTORY_MISSING"
+            : !schemaPresent || missingConstraints.length > 0 || missingIndexes.length > 0
+              ? "DATABASE_SCHEMA_ERROR"
+              : "DATABASE_MIGRATION_ERROR";
+
     print({
       ok: healthy,
       latencyMs: Date.now() - started,
+      connection: {
+        envName: resolved.envName,
+        hostKind: resolved.meta.hostKind,
+        effectiveSslMode
+      },
       database: contextRow?.database_name ?? null,
       currentSchema: schemaPresent ? TARGET_SCHEMA : (contextRow?.schema_name ?? null),
       searchPath: contextRow?.search_path ?? null,
@@ -269,41 +280,30 @@ async function main() {
       },
       ...(!healthy
         ? {
-            code:
-              missingTables.length > 0
-                ? "DATABASE_TABLE_MISSING"
-                : missingColumns.length > 0
-                  ? "DATABASE_COLUMN_MISSING"
-                  : !schemaPresent || missingConstraints.length > 0 || missingIndexes.length > 0
-                    ? "DATABASE_SCHEMA_ERROR"
-                    : "DATABASE_MIGRATION_HISTORY_ERROR",
+            code: unhealthyCode,
+            category: unhealthyCode.includes("MIGRATION") ? "migration" : "schema",
+            operation: "verify.result",
             referenceId: randomUUID(),
-            action: "Run `npm run db:migrate` through the serialized release workflow, then repeat `npm run db:verify`."
+            action: "Run `npm run db:migrate` with DATABASE_URL_UNPOOLED configured, then repeat `npm run db:verify`."
           }
         : {})
     });
     process.exitCode = healthy ? 0 : 1;
   } catch (error) {
-    const sqlState = sqlStateFrom(error);
-    print({
-      ok: false,
-      code: codeFrom(sqlState),
-      ...(sqlState ? { sqlState } : {}),
-      referenceId: randomUUID(),
-      action: "Database inspection failed. Check the connection, role permissions, schema access and migration history; no data was modified."
+    emitClassifiedFailure(error, {
+      operation: currentOperation,
+      meta: resolved.meta,
+      effectiveSslMode,
+      exitCode: 1
     });
-    process.exitCode = 1;
   } finally {
     await pool.end().catch(() => undefined);
   }
 }
 
-main().catch(() => {
-  print({
-    ok: false,
-    code: "DATABASE_MIGRATION_HISTORY_ERROR",
-    referenceId: randomUUID(),
-    action: "The read-only verification failed safely. Review the correlated operator log and retry."
+main().catch((error) => {
+  emitClassifiedFailure(error, {
+    operation: "verify.fatal",
+    exitCode: 1
   });
-  process.exitCode = 1;
 });
